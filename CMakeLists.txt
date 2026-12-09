@@ -140,6 +140,20 @@ target_link_libraries(test_market_data_handoff PRIVATE mex GTest::gtest_main Thr
 add_executable(test_gateway tests/gateway_test.cpp)
 target_link_libraries(test_gateway PRIVATE mex GTest::gtest_main Threads::Threads)
 
+# Standalone first-principles Market Data Publisher prototype (mini std::execution + io_uring).
+add_library(mex_md_proto STATIC src/md_proto/md_exec.cpp src/md_proto/md_publisher.cpp)
+target_include_directories(mex_md_proto PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(mex_md_proto PUBLIC mex PRIVATE PkgConfig::LIBURING Threads::Threads)
+
+add_executable(test_md_proto tests/md_proto_test.cpp)
+target_link_libraries(test_md_proto PRIVATE mex_md_proto GTest::gtest_main Threads::Threads)
+
+add_executable(bench_md_proto tests/md_proto_bench.cpp src/md_proto/md_exec.cpp
+    src/md_proto/md_publisher.cpp)
+target_include_directories(bench_md_proto PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(bench_md_proto PRIVATE mex PkgConfig::LIBURING Threads::Threads)
+target_compile_options(bench_md_proto PRIVATE -O3 -DNDEBUG)
+
 # Measure the book itself, not a debug build of it. Last -O flag wins over the Debug preset.
 # ignore drops contract checks so the number is the book, not the assertions.
 add_executable(bench_book tests/book_bench.cpp src/book.cpp)
@@ -183,6 +197,8 @@ add_test(NAME test_config COMMAND test_config)
 add_test(NAME test_replication COMMAND test_replication)
 add_test(NAME test_gateway COMMAND test_gateway)
 add_test(NAME test_market_data_handoff COMMAND test_market_data_handoff)
+add_test(NAME test_md_proto COMMAND test_md_proto)
+set_tests_properties(test_md_proto PROPERTIES TIMEOUT 60)
 # Loopback sockets: a lost frame must fail the run, not hang it.
 set_tests_properties(test_gateway test_spsc_queue test_engine test_book test_replication
     PROPERTIES TIMEOUT 120)
