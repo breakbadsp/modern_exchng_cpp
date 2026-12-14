@@ -11,8 +11,18 @@
 #include <new>
 #include <optional>
 #include <span>
+#include <type_traits>
 #include <variant>
 #include <vector>
+
+static_assert(!std::is_polymorphic_v<mex::Book>);
+static_assert(!std::is_polymorphic_v<mex::PriceLadder>);
+static_assert(!std::is_polymorphic_v<mex::OrderNode>);
+static_assert(!std::is_polymorphic_v<mex::PriceLevel>);
+static_assert(!std::is_polymorphic_v<mex::Fill>);
+static_assert(!std::is_polymorphic_v<mex::SubmitResult>);
+static_assert(!std::is_polymorphic_v<mex::Engine>);
+static_assert(!std::is_polymorphic_v<mex::ClientOrderIndex>);
 
 namespace
 {

@@ -1,6 +1,4 @@
-# C++ guidance
+# Project guidance
 
-Before C++ work, read `.agents/skills/cpp-principles/SKILL.md` and the
-[project constraints](docs/cpp-coding-standards.md). Read the `cpp-*` topic
-skills in `.agents/skills` for the current work. Read `cpp-checklist` before
-completion or review.
+- Use C++26 contracts (`pre`, `post`, `contract_assert`) for API preconditions and book-structure invariants; return invalid input and capacity limits as values.
+- Do not repeat contract checks in private helpers without a reason.
