@@ -97,6 +97,10 @@ endif()
 # Apply warnings to project targets after configuring the third-party library.
 add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror)
 
+# The matching path does not throw exceptions or use RTTI.
+set_source_files_properties(src/book.cpp src/engine.cpp
+    PROPERTIES COMPILE_OPTIONS "-fno-exceptions;-fno-rtti")
+
 add_library(mex STATIC src/book.cpp src/config.cpp src/engine.cpp src/gateway.cpp
     src/replication.cpp src/replicated_exchange.cpp src/market_data.cpp)
 target_link_libraries(mex PUBLIC vsr_io)
@@ -212,6 +216,9 @@ add_test(NAME tool_limits COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/tool_limits_test.py $<TARGET_FILE:mex_loadgen>)
 add_test(NAME perf_report COMMAND ${Python3_EXECUTABLE} -B -m unittest discover
     -s ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks -p "test_*.py")
+add_test(NAME source_policy COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/source_policy_test.py
+    --repo-root ${CMAKE_CURRENT_SOURCE_DIR})
 
 file(GLOB_RECURSE MEX_FORMAT_SOURCES CONFIGURE_DEPENDS
     src/*.cpp src/*.hpp tests/*.cpp tests/*.hpp tools/*.cpp tools/*.hpp benchmarks/*.cpp)
