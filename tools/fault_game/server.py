@@ -45,6 +45,7 @@ REPORT_SIZES = {64: 0, 65: 1, 66: 24, 67: 13, 68: 37, 69: 12,
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC_FILES = {'/': ('index.html', 'text/html; charset=utf-8'),
+                '/favicon.svg': ('favicon.svg', 'image/svg+xml'),
                 '/game.css': ('game.css', 'text/css; charset=utf-8'),
                 '/game.js': ('game.js', 'text/javascript; charset=utf-8')}
 
