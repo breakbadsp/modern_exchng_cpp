@@ -62,7 +62,8 @@ struct OpNumber
 };
 
 // Gateway -> engine. symbol_slot_ selects the Book inside this engine.
-struct Command
+// Aligned to one cache line so ring slots never straddle or share lines.
+struct alignas(64) Command
 {
   OpNumber op_number_{};
   SessionId session_id_ = 0;
@@ -75,7 +76,7 @@ using OrderReport =
                  wire::ReplaceAck, wire::ReplaceReject, wire::Done>;
 
 // Engine -> gateway. The gateway adds the session's seq and encodes report_.
-struct Report
+struct alignas(64) Report
 {
   SessionId session_id_ = 0;
   OrderReport report_{};
@@ -87,7 +88,10 @@ static_assert(std::is_trivially_copyable_v<Command>);
 // One cache line for each inbound ring slot. It was 48 bytes before the
 // request number (8 bytes in each order) and the op number (8 bytes).
 static_assert(sizeof(Command) == 64);
+static_assert(alignof(Command) == 64);
 static_assert(std::is_trivially_copyable_v<Report>);
+static_assert(sizeof(Report) == 64);
+static_assert(alignof(Report) == 64);
 
 // Live (resting) orders of one Book, keyed by (owner, client_order_id).
 // Open addressing, linear probing, backward-shift delete (no tombstones).
@@ -123,6 +127,8 @@ public:
                                      wire::ClientOrderId p_client_order_id) const;
 
 private:
+  friend class Engine;
+
   struct Entry
   {
     wire::ClientOrderId client_order_id_ = 0;
@@ -130,10 +136,32 @@ private:
     OrderId order_id_ = kInvalidOrderId; // kInvalidOrderId marks an empty entry
   };
 
+  // Slot-addressed helpers used only by Engine to reuse one probe across check and mutation.
+  [[nodiscard]] std::size_t FindSlot(SessionId p_owner,
+                                     wire::ClientOrderId p_client_order_id) const;
+
+  [[nodiscard]] OrderId SlotOrderId(std::size_t p_slot) const
+    pre (p_slot <= mask_);
+
+  void InsertAt(std::size_t p_slot, SessionId p_owner,
+                wire::ClientOrderId p_client_order_id, OrderId p_order_id)
+    pre (p_slot <= mask_)
+    pre (p_order_id != kInvalidOrderId)
+    pre (size_ < max_size_);
+
+  void UpdateAt(std::size_t p_slot, OrderId p_order_id)
+    pre (p_slot <= mask_)
+    pre (p_order_id != kInvalidOrderId);
+
+  void EraseAt(std::size_t p_slot)
+    pre (p_slot <= mask_)
+    pre (size_ > 0);
+
   [[nodiscard]] std::size_t SlotOf(SessionId p_owner, wire::ClientOrderId p_client_order_id) const;
 
   std::size_t mask_ = 0;
-  std::unique_ptr<Entry[]> entries_{};
+  // 64-byte aligned so each 4-entry group fits inside one cache line without straddling.
+  RawArray<Entry, 64> entries_{};
   std::uint32_t size_ = 0;
   std::uint32_t max_size_ = 0;
 };
@@ -239,13 +267,14 @@ private:
   void Execute(SessionId p_session, Instrument &p_inst, const wire::Cancel &p_cancel);
   void Execute(SessionId p_session, Instrument &p_inst, const wire::Replace &p_replace);
 
-  [[nodiscard]] wire::ExchangeOrderId Settle(Instrument &p_inst, const SubmitResult &p_result,
-                                             const OrderMeta &p_taker, Quantity p_leaves,
-                                             wire::ExchangeOrderId p_unrested_id);
+  [[nodiscard]] wire::ExchangeOrderId
+  Settle(Instrument &p_inst, const SubmitResult &p_result, const OrderMeta &p_taker,
+         Quantity p_leaves, wire::ExchangeOrderId p_unrested_id,
+         std::optional<std::size_t> p_empty_slot = std::nullopt);
 
   void OnMakerFill(Instrument &p_inst, const Fill &p_fill);
 
-  void Emit(SessionId p_session, const OrderReport &p_report);
+  template <typename M> void Emit(SessionId p_session, const M &p_report);
 
   std::vector<std::unique_ptr<Instrument>> instruments_{};
   // Books with a market view not yet published, each at most once. The capacity

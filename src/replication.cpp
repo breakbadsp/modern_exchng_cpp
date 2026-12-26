@@ -3,6 +3,7 @@
 #include "order_check.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <concepts>
 #include <cstring>
 
@@ -17,6 +18,13 @@ constexpr std::uint64_t kClusterId = 0x6D65'7801;
 
 // An unused inbound queue: the state machine calls Engine::Apply directly.
 constexpr std::size_t kUnusedQueueCapacity = 2;
+constexpr std::uint32_t kInvalidRouteSlot = ~std::uint32_t{0};
+constexpr std::uint64_t kGoldenRatio = 0x9E3779B97F4A7C15ULL;
+
+[[nodiscard]] constexpr std::uint64_t HashSymbol(wire::SymbolId p_symbol_id)
+{
+  return (std::uint64_t{p_symbol_id} * kGoldenRatio) >> 32U;
+}
 
 template <typename F> void PutField(std::span<std::byte> p_out, std::size_t &p_offset, F p_field)
 {
@@ -86,11 +94,30 @@ struct ExchangeStateMachine::EngineSlot
   Engine engine_;
 };
 
+struct ExchangeStateMachine::RouteSlot
+{
+  wire::SymbolId symbol_id_ = 0;
+  std::uint32_t route_index_ = kInvalidRouteSlot;
+};
+
 ExchangeStateMachine::ExchangeStateMachine(const Config &p_config,
                                            std::span<SpscQueue<Report> *const> p_outbound)
-    : routes_(p_config.symbols_), session_count_(p_config.sessions_.size())
+    : routes_(p_config.symbols_),
+      route_mask_(std::bit_ceil(std::max<std::size_t>(2, 4 * p_config.symbols_.size())) - 1),
+      session_count_(p_config.sessions_.size())
 {
   std::ranges::sort(routes_, {}, &SymbolConfig::symbol_id_);
+  route_index_ = std::make_unique<RouteSlot[]>(route_mask_ + 1);
+  for (std::uint32_t index = 0; index < routes_.size(); ++index)
+  {
+    std::size_t slot =
+        static_cast<std::size_t>(HashSymbol(routes_[index].symbol_id_)) & route_mask_;
+    while (route_index_[slot].route_index_ != kInvalidRouteSlot)
+    {
+      slot = (slot + 1) & route_mask_;
+    }
+    route_index_[slot] = {.symbol_id_ = routes_[index].symbol_id_, .route_index_ = index};
+  }
   for (std::size_t index = 0; index < p_config.engines_.size(); ++index)
   {
     engines_.push_back(
@@ -99,6 +126,24 @@ ExchangeStateMachine::ExchangeStateMachine(const Config &p_config,
 }
 
 ExchangeStateMachine::~ExchangeStateMachine() = default;
+
+const SymbolConfig *ExchangeStateMachine::FindRoute(wire::SymbolId p_symbol_id) const
+{
+  std::size_t slot = static_cast<std::size_t>(HashSymbol(p_symbol_id)) & route_mask_;
+  while (true)
+  {
+    const RouteSlot &entry = route_index_[slot];
+    if (entry.route_index_ == kInvalidRouteSlot)
+    {
+      return nullptr;
+    }
+    if (entry.symbol_id_ == p_symbol_id)
+    {
+      return &routes_[entry.route_index_];
+    }
+    slot = (slot + 1) & route_mask_;
+  }
+}
 
 void ExchangeStateMachine::SetMarketData(MarketDataPublisher &p_publisher)
 {
@@ -157,36 +202,35 @@ std::size_t ExchangeStateMachine::Execute(const vsr::Operation &p_operation,
     {
       break;
     }
-    const auto decoded = wire::DecodeClientFrame(p_body.subspan(offset));
-    if (decoded.status_ != wire::DecodeStatus::Complete)
+    const OpNumber op_number{(p_operation.op_ << kBatchEntryIndexBits) | (entry_index + 1)};
+    const auto result =
+        wire::VisitClientFrame(p_body.subspan(offset),
+                               [&]<typename M>(const M &p_message)
+                               {
+                                 if constexpr (!std::same_as<M, wire::Logon>)
+                                 {
+                                   const SymbolConfig *const route =
+                                       FindRoute(p_message.symbol_id_);
+                                   if (session >= session_count_ || route == nullptr ||
+                                       Check(*route, p_message).has_value())
+                                   {
+                                     return;
+                                   }
+                                   Engine &engine = engines_[route->engine_]->engine_;
+                                   engine.SetReportsEnabled(emit);
+                                   engine.Apply(Command{.op_number_ = op_number,
+                                                        .session_id_ = session,
+                                                        .symbol_slot_ = route->slot_,
+                                                        .order_ = p_message});
+                                   ++applied_count;
+                                 }
+                               });
+    if (result.status_ != wire::DecodeStatus::Complete)
     {
       break;
     }
-    offset += decoded.frame_size_;
+    offset += result.frame_size_;
     ++entry_index;
-    const OpNumber op_number{(p_operation.op_ << kBatchEntryIndexBits) | entry_index};
-    std::visit(
-        [&]<typename M>(const M &p_message)
-        {
-          if constexpr (!std::same_as<M, wire::Logon>)
-          {
-            const auto route = std::ranges::lower_bound(routes_, p_message.symbol_id_, {},
-                                                        &SymbolConfig::symbol_id_);
-            if (session >= session_count_ || route == routes_.end() ||
-                route->symbol_id_ != p_message.symbol_id_ || Check(*route, p_message).has_value())
-            {
-              return;
-            }
-            Engine &engine = engines_[route->engine_]->engine_;
-            engine.SetReportsEnabled(emit);
-            engine.Apply(Command{.op_number_ = op_number,
-                                 .session_id_ = session,
-                                 .symbol_slot_ = route->slot_,
-                                 .order_ = p_message});
-            ++applied_count;
-          }
-        },
-        decoded.message_);
   }
   // One view for each book per committed operation, not one for each command in it.
   for (const std::unique_ptr<EngineSlot> &slot : engines_)

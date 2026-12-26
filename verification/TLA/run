@@ -17,8 +17,8 @@ REPO = ROOT.parents[1]
 CACHE = ROOT / ".tools"
 OUT = CACHE
 CATALOG = ROOT / "catalog.json"
-TLC_SHA256 = "a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6"
-TLC_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar?asset=875969515"
+TLC_SHA256 = "9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1"
+TLC_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar?asset=936560269"
 TIMEOUT = 1200
 
 

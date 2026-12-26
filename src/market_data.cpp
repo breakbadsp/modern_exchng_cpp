@@ -38,11 +38,11 @@ void Capture(const PriceLadder &p_ladder, std::span<DepthLevel> p_levels)
 {
   // Publish clamps the count to the ladder size. Walk from the best price
   // without a checked ladder lookup for every level.
-  auto cursor = std::make_reverse_iterator(p_ladder.end());
-  for (auto &captured : p_levels)
+  const PriceLevel *cursor = p_ladder.end();
+  for (DepthLevel &captured : p_levels)
   {
-    const auto &level = *cursor++;
-    captured = {level.price_, level.total_qty_};
+    --cursor;
+    captured = {cursor->price_, cursor->total_qty_};
   }
 }
 
@@ -169,7 +169,7 @@ struct Subscriber
 
 void MarketBook::Publish(const Book &p_book)
 {
-  auto &slot = slots_[write_slot_];
+  auto &slot = slots_[write_slot_].depth_;
   const auto &bids = p_book.Bids();
   const auto &asks = p_book.Asks();
   slot.bid_count_ = std::min(kMarketDepth, bids.size());
@@ -188,7 +188,7 @@ std::optional<MarketDepth> MarketBook::Take()
   // Only this reader can clear the ready bit. The exchange acquires the slot
   // contents and releases the previously read slot to the writer.
   read_slot_ = exchange_slot_.exchange(read_slot_, std::memory_order_acq_rel) & ~kReady;
-  return slots_[read_slot_];
+  return slots_[read_slot_].depth_;
 }
 
 MarketDataPublisher::MarketDataPublisher(TcpListener p_listener, const Config &p_config)

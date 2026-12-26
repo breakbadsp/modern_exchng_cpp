@@ -1,9 +1,10 @@
 #include "book.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
+#include <memory>
 #include <utility>
 
 namespace mex
@@ -15,50 +16,62 @@ namespace
 
 [[nodiscard]] bool IsSell(Side p_side) { return p_side == Side::Sell; }
 
-[[nodiscard]] bool Ascending(Side p_side)
-{
-  contract_assert(IsBuy(p_side) || IsSell(p_side));
-  return IsBuy(p_side);
-}
-
-[[nodiscard]] Side Opposite(Side p_side)
-{
-  if (IsBuy(p_side))
-  {
-    return Side::Sell;
-  }
-  contract_assert(IsSell(p_side));
-  return Side::Buy;
-}
+[[nodiscard]] Side Opposite(Side p_side) { return IsBuy(p_side) ? Side::Sell : Side::Buy; }
 
 // Bids are stored low to high, asks high to low, so the best price is always back().
-[[nodiscard]] std::uint32_t FindLevel(const PriceLevel *p_levels, std::uint32_t p_count,
-                                      Price p_price, bool p_ascending)
+// Reverse linear scan for tiny ladders (<= 2 cache lines), then best-price check
+// and branchless binary search for deeper ladders.
+template <bool Ascending>
+[[nodiscard]] std::uint32_t FindPrice(const PriceLevel *p_levels, std::uint32_t p_count,
+                                      Price p_price)
 {
-  contract_assert(p_levels != nullptr || p_count == 0);
-  const PriceLevel *const end = p_levels + p_count;
-  const PriceLevel *const it = std::lower_bound(p_levels, end, p_price,
-                                                [p_ascending](PriceLevel p_level, Price p_key)
-                                                {
-                                                  if (p_ascending)
-                                                  {
-                                                    return p_level.price_ < p_key;
-                                                  }
-                                                  return p_level.price_ > p_key;
-                                                });
-  const auto offset = static_cast<std::uint32_t>(it - p_levels);
-  contract_assert(offset <= p_count);
-  return offset;
+  constexpr std::uint32_t kLinearCutoff = 4;
+  if (p_count <= kLinearCutoff)
+  {
+    std::uint32_t index = p_count;
+    while (index > 0)
+    {
+      const Price current = p_levels[index - 1].price_;
+      if (Ascending ? (current < p_price) : (current > p_price))
+      {
+        return index;
+      }
+      --index;
+    }
+    return 0;
+  }
+  const Price best = p_levels[p_count - 1].price_;
+  if (Ascending ? (p_price >= best) : (p_price <= best))
+  {
+    return p_price == best ? p_count - 1 : p_count;
+  }
+  const PriceLevel *base = p_levels;
+  std::uint32_t len = p_count - 1;
+  while (len > 1)
+  {
+    const std::uint32_t half = len >> 1U;
+    const bool advance = Ascending ? (base[half].price_ < p_price) : (base[half].price_ > p_price);
+    base += advance ? half : 0;
+    len -= half;
+  }
+  if (len == 1)
+  {
+    const bool advance = Ascending ? (base[0].price_ < p_price) : (base[0].price_ > p_price);
+    base += advance ? 1 : 0;
+  }
+  return static_cast<std::uint32_t>(base - p_levels);
+}
+
+[[nodiscard]] std::uint32_t FindLevel(const PriceLadder &p_levels, Price p_price, Side p_side)
+{
+  const auto count = static_cast<std::uint32_t>(p_levels.size());
+  return IsBuy(p_side) ? FindPrice<true>(p_levels.begin(), count, p_price)
+                       : FindPrice<false>(p_levels.begin(), count, p_price);
 }
 
 [[nodiscard]] bool Crosses(Side p_aggressor, Price p_limit_price, Price p_maker_price)
 {
-  if (IsBuy(p_aggressor))
-  {
-    return p_limit_price >= p_maker_price;
-  }
-  contract_assert(IsSell(p_aggressor));
-  return p_limit_price <= p_maker_price;
+  return IsBuy(p_aggressor) ? p_limit_price >= p_maker_price : p_limit_price <= p_maker_price;
 }
 
 [[nodiscard]] SubmitResult Accepted(Quantity p_filled_qty, Quantity p_remaining, OrderId p_order_id)
@@ -75,8 +88,6 @@ namespace
 void UnlinkNode(OrderNode *p_pool, std::uint32_t p_pool_size, PriceLevel &p_level,
                 OrderId p_order_id)
 {
-  contract_assert(p_pool != nullptr);
-  contract_assert(p_order_id < p_pool_size);
   contract_assert(p_level.order_count_ > 0);
   OrderNode &node = p_pool[p_order_id];
   contract_assert(node.prev_ == kInvalidOrderId || p_level.head_ != p_order_id);
@@ -108,9 +119,6 @@ void UnlinkNode(OrderNode *p_pool, std::uint32_t p_pool_size, PriceLevel &p_leve
 void ReleaseSlot(OrderNode *p_pool, std::uint32_t p_pool_size, OrderId *p_free_ids,
                  std::uint32_t &p_free_count, OrderId p_order_id)
 {
-  contract_assert(p_pool != nullptr);
-  contract_assert(p_free_ids != nullptr);
-  contract_assert(p_order_id < p_pool_size);
   contract_assert(p_free_count < p_pool_size);
   OrderNode &node = p_pool[p_order_id];
   node.quantity_ = Quantity{};
@@ -123,10 +131,10 @@ void ReleaseSlot(OrderNode *p_pool, std::uint32_t p_pool_size, OrderId *p_free_i
 void RecordFill(Fill *p_fills, std::uint32_t p_capacity, std::uint32_t &p_count, OrderId p_maker_id,
                 Price p_price, Quantity p_quantity, Side p_side, bool p_maker_removed)
 {
-  contract_assert(p_fills != nullptr);
   contract_assert(p_count < p_capacity);
   contract_assert(p_quantity > Quantity{});
-  p_fills[p_count] = Fill{p_maker_id, p_price, p_quantity, p_side, p_maker_removed};
+  std::construct_at(p_fills + p_count,
+                    Fill{p_maker_id, p_price, p_quantity, p_side, p_maker_removed});
   ++p_count;
 }
 
@@ -135,8 +143,6 @@ void FillHead(OrderNode *p_pool, std::uint32_t p_pool_size, PriceLevel &p_level,
               std::uint32_t p_fills_capacity, std::uint32_t &p_fill_count, OrderId *p_free_ids,
               std::uint32_t &p_free_count, Quantity &p_remaining)
 {
-  contract_assert(p_remaining > Quantity{});
-  contract_assert(p_level.head_ != kInvalidOrderId);
   const OrderId maker_id = p_level.head_;
   contract_assert(maker_id < p_pool_size);
   OrderNode &maker = p_pool[maker_id];
@@ -147,12 +153,25 @@ void FillHead(OrderNode *p_pool, std::uint32_t p_pool_size, PriceLevel &p_level,
   maker.quantity_ -= fill_qty;
   p_level.total_qty_ -= fill_qty.units_;
   p_remaining -= fill_qty;
+  const bool removed = maker.quantity_ == Quantity{};
   RecordFill(p_fills, p_fills_capacity, p_fill_count, maker_id, p_level.price_, fill_qty,
-             maker.side_, maker.quantity_ == Quantity{});
+             maker.side_, removed);
 
-  if (maker.quantity_ == Quantity{})
+  if (removed)
   {
-    UnlinkNode(p_pool, p_pool_size, p_level, maker_id);
+    contract_assert(maker.prev_ == kInvalidOrderId);
+    const OrderId next = maker.next_;
+    contract_assert((next == kInvalidOrderId) == (p_level.tail_ == maker_id));
+    p_level.head_ = next;
+    if (next != kInvalidOrderId)
+    {
+      contract_assert(next < p_pool_size);
+      p_pool[next].prev_ = kInvalidOrderId;
+    }
+    else
+    {
+      p_level.tail_ = kInvalidOrderId;
+    }
     contract_assert(p_level.order_count_ > 0);
     --p_level.order_count_;
     ReleaseSlot(p_pool, p_pool_size, p_free_ids, p_free_count, maker_id);
@@ -162,15 +181,12 @@ void FillHead(OrderNode *p_pool, std::uint32_t p_pool_size, PriceLevel &p_level,
 void AppendToLevel(OrderNode *p_pool, std::uint32_t p_pool_size, PriceLevel &p_level,
                    OrderId p_order_id, Quantity p_quantity)
 {
-  contract_assert(p_pool != nullptr);
-  contract_assert(p_order_id < p_pool_size);
   contract_assert(p_level.order_count_ > 0);
   contract_assert(p_level.tail_ < p_pool_size);
   OrderNode &node = p_pool[p_order_id];
   node.prev_ = p_level.tail_;
   p_pool[p_level.tail_].next_ = p_order_id;
   p_level.tail_ = p_order_id;
-  contract_assert(p_quantity > Quantity{});
   contract_assert(p_level.total_qty_ <=
                   std::numeric_limits<std::uint64_t>::max() - p_quantity.units_);
   p_level.total_qty_ += p_quantity.units_;
@@ -179,12 +195,9 @@ void AppendToLevel(OrderNode *p_pool, std::uint32_t p_pool_size, PriceLevel &p_l
 
 } // namespace
 
-PriceLadder::PriceLadder(std::uint32_t p_capacity) : size_(0), capacity_(p_capacity)
+PriceLadder::PriceLadder(std::uint32_t p_capacity)
+    : storage_(p_capacity), size_(0), capacity_(p_capacity)
 {
-  if (p_capacity > 0)
-  {
-    storage_ = std::make_unique<PriceLevel[]>(p_capacity);
-  }
 }
 
 bool PriceLadder::empty() const { return size_ == 0; }
@@ -218,9 +231,10 @@ void PriceLadder::Insert(std::uint32_t p_index, PriceLevel p_level)
   PriceLevel *const data = storage_.get();
   if (p_index < size_)
   {
-    std::move_backward(data + p_index, data + size_, data + size_ + 1);
+    const std::size_t tail = size_ - p_index;
+    std::memmove(data + p_index + 1, data + p_index, tail * sizeof(PriceLevel));
   }
-  data[p_index] = p_level;
+  std::construct_at(data + p_index, p_level);
   ++size_;
 }
 
@@ -229,7 +243,8 @@ void PriceLadder::Erase(std::uint32_t p_index)
   PriceLevel *const data = storage_.get();
   if (p_index + 1 < size_)
   {
-    std::move(data + p_index + 1, data + size_, data + p_index);
+    const std::size_t tail = size_ - (p_index + 1);
+    std::memmove(data + p_index, data + p_index + 1, tail * sizeof(PriceLevel));
   }
   --size_;
 }
@@ -237,19 +252,21 @@ void PriceLadder::Erase(std::uint32_t p_index)
 void PriceLadder::PopBack() { --size_; }
 
 Book::Book(std::uint32_t p_max_orders, std::uint32_t p_max_price_levels)
-    : pool_(std::make_unique<OrderNode[]>(p_max_orders)), pool_size_(p_max_orders),
-      free_ids_(std::make_unique<OrderId[]>(p_max_orders)), free_count_(p_max_orders),
+    : pool_(p_max_orders), pool_size_(p_max_orders),
+      free_ids_(std::make_unique_for_overwrite<OrderId[]>(p_max_orders)), free_count_(p_max_orders),
       bids_(p_max_price_levels), asks_(p_max_price_levels), max_price_levels_(p_max_price_levels),
       // One fill per distinct maker. Every maker is a resting order, so the
       // buffer cannot exceed max_orders (tight: one market order can take
       // every slot). The overflow check is a contract; bench_book ignores
       // contracts, so this size is what keeps that path in bounds.
-      fills_(std::make_unique<Fill[]>(p_max_orders)), fill_count_(0)
+      fills_(p_max_orders), fill_count_(0)
 {
+  AdviseHugePages(pool_.get(), std::size_t{p_max_orders} * sizeof(OrderNode));
   contract_assert(bids_.Capacity() == p_max_price_levels);
   contract_assert(asks_.Capacity() == p_max_price_levels);
   for (std::uint32_t i = 0; i < p_max_orders; ++i)
   {
+    std::construct_at(pool_.get() + i);
     free_ids_[i] = i;
     contract_assert(pool_[i].quantity_ == Quantity{});
   }
@@ -367,14 +384,28 @@ SubmitResult Book::ReplaceOrder(const OrderId p_order_id, Price p_new_price,
   }
 
   const Side side = pool_[p_order_id].side_;
+  const Price old_price = pool_[p_order_id].price_;
   PriceLadder &levels = Levels(side);
   const std::uint32_t old_index = LevelIndex(p_order_id);
-  std::uint32_t index = pool_[p_order_id].price_ == p_new_price
-                            ? old_index
-                            : FindLevel(levels.begin(), static_cast<std::uint32_t>(levels.size()),
-                                        p_new_price, Ascending(side));
+  const auto level_count = static_cast<std::uint32_t>(levels.size());
+  std::uint32_t index = old_index;
+  if (p_new_price != old_price)
+  {
+    if (old_index + 1 < level_count && levels[old_index + 1].price_ == p_new_price)
+    {
+      index = old_index + 1;
+    }
+    else if (old_index > 0 && levels[old_index - 1].price_ == p_new_price)
+    {
+      index = old_index - 1;
+    }
+    else
+    {
+      index = FindLevel(levels, p_new_price, side);
+    }
+  }
   const bool removes_level = levels[old_index].order_count_ == 1;
-  const bool level_exists = index < levels.size() && levels[index].price_ == p_new_price;
+  const bool level_exists = index < level_count && levels[index].price_ == p_new_price;
   // Reject before removing or matching, so capacity failure leaves both sides unchanged.
   if (!level_exists && !removes_level && levels.size() >= max_price_levels_)
   {
@@ -558,8 +589,7 @@ std::uint32_t Book::LevelIndex(OrderId p_order_id) const
 {
   const OrderNode &node = pool_[p_order_id];
   const PriceLadder &levels = Levels(node.side_);
-  const std::uint32_t index = FindLevel(levels.begin(), static_cast<std::uint32_t>(levels.size()),
-                                        node.price_, Ascending(node.side_));
+  const std::uint32_t index = FindLevel(levels, node.price_, node.side_);
   contract_assert(index < levels.size());
   contract_assert(levels[index].price_ == node.price_);
   return index;
@@ -574,8 +604,7 @@ OrderId Book::Rest(Side p_side, Price p_price, Quantity p_quantity)
 
   // One search serves both the room check and the insert.
   PriceLadder &levels = Levels(p_side);
-  const std::uint32_t index = FindLevel(levels.begin(), static_cast<std::uint32_t>(levels.size()),
-                                        p_price, Ascending(p_side));
+  const std::uint32_t index = FindLevel(levels, p_price, p_side);
   return RestAtLevel(p_side, p_price, p_quantity, index);
 }
 
@@ -618,24 +647,8 @@ OrderId Book::RestAtLevel(Side p_side, Price p_price, Quantity p_quantity, std::
   return order_id;
 }
 
-PriceLadder &Book::Levels(Side p_side)
-{
-  if (IsBuy(p_side))
-  {
-    return bids_;
-  }
-  contract_assert(IsSell(p_side));
-  return asks_;
-}
+PriceLadder &Book::Levels(Side p_side) { return IsBuy(p_side) ? bids_ : asks_; }
 
-const PriceLadder &Book::Levels(Side p_side) const
-{
-  if (IsBuy(p_side))
-  {
-    return bids_;
-  }
-  contract_assert(IsSell(p_side));
-  return asks_;
-}
+const PriceLadder &Book::Levels(Side p_side) const { return IsBuy(p_side) ? bids_ : asks_; }
 
 } // namespace mex

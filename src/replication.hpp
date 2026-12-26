@@ -110,8 +110,13 @@ public:
 
 private:
   struct EngineSlot;
+  struct RouteSlot;
+
+  [[nodiscard]] const SymbolConfig *FindRoute(wire::SymbolId p_symbol_id) const;
 
   std::vector<SymbolConfig> routes_{}; // sorted by symbol_id_
+  std::unique_ptr<RouteSlot[]> route_index_{};
+  std::size_t route_mask_ = 0;
   std::size_t session_count_ = 0;
   std::vector<std::unique_ptr<EngineSlot>> engines_{};
   std::uint64_t emit_after_op_ = ~std::uint64_t{0};

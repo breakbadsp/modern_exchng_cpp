@@ -1,5 +1,6 @@
 #pragma once
 
+#include "raw_array.hpp"
 #include "types.hpp"
 
 #include <cstdint>
@@ -43,7 +44,7 @@ public:
   void PopBack() pre(size_ > 0);
 
 private:
-  std::unique_ptr<PriceLevel[]> storage_{};
+  RawArray<PriceLevel> storage_{};
   std::uint32_t size_ = 0;
   std::uint32_t capacity_ = 0;
 };
@@ -157,14 +158,14 @@ private:
   [[nodiscard]] PriceLadder &Levels(Side p_side);
   [[nodiscard]] const PriceLadder &Levels(Side p_side) const;
 
-  std::unique_ptr<OrderNode[]> pool_{};
+  RawArray<OrderNode> pool_{};
   std::uint32_t pool_size_ = 0;
   std::unique_ptr<OrderId[]> free_ids_{};
   std::uint32_t free_count_ = 0;
   PriceLadder bids_{};
   PriceLadder asks_{};
   std::uint32_t max_price_levels_ = 0;
-  std::unique_ptr<Fill[]> fills_{};
+  RawArray<Fill> fills_{};
   std::uint32_t fill_count_ = 0;
 };
 // clang-format on

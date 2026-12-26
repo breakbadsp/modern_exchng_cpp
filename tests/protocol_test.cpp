@@ -231,4 +231,42 @@ TEST(ProtocolTest, OutOfRangeReasonIsMalformed)
   EXPECT_EQ(DecodeExchangeFrame(std::span{buffer}.first(size)).status_, DecodeStatus::Malformed);
 }
 
+TEST(ProtocolTest, VisitClientFrameMatchesDecodeClientFrame)
+{
+  const std::vector<ClientMessage> messages = {
+      Logon{.session_name_ = NameOf("alice"), .token_ = NameOf("token")},
+      NewOrder{.request_number_ = RequestNumber{1},
+               .client_order_id_ = 2,
+               .symbol_id_ = 3,
+               .side_ = Side::Sell,
+               .type_ = OrderType::Limit,
+               .price_ = Price{42},
+               .qty_ = Quantity{5}},
+      Cancel{.request_number_ = RequestNumber{2}, .client_order_id_ = 2, .symbol_id_ = 3},
+      Replace{.request_number_ = RequestNumber{3},
+              .client_order_id_ = 2,
+              .symbol_id_ = 3,
+              .new_price_ = Price{43},
+              .new_total_qty_ = Quantity{6}},
+  };
+  for (const ClientMessage &expected : messages)
+  {
+    Buffer buffer{};
+    const std::size_t size =
+        std::visit([&buffer](const auto &p_msg) { return Encode(p_msg, buffer); }, expected);
+    ClientMessage visited{};
+    const FrameResult result = VisitClientFrame(std::span{buffer}.first(size),
+                                                [&visited](const auto &p_msg) { visited = p_msg; });
+    EXPECT_EQ(result.status_, DecodeStatus::Complete);
+    EXPECT_EQ(result.frame_size_, size);
+    EXPECT_EQ(visited, expected);
+    EXPECT_EQ(
+        VisitClientFrame(std::span{buffer}.first(size - 1), [](const auto &) { FAIL(); }).status_,
+        DecodeStatus::NeedMore);
+  }
+  const std::vector<std::byte> unknown = Bytes({0x03, 0x00, 0x00});
+  EXPECT_EQ(VisitClientFrame(unknown, [](const auto &) { FAIL(); }).status_,
+            DecodeStatus::Malformed);
+}
+
 } // namespace

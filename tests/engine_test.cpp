@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -1562,4 +1563,130 @@ TEST(EngineMarketDataTest, PublishesWithinABatchWhileTheQueueStaysBusy)
   const std::optional<mex::MarketDepth> view = market.Take();
   ASSERT_TRUE(view.has_value());
   EXPECT_EQ(view->bids_[0].quantity_, mex::kMarketDataBatch);
+}
+
+TEST(EngineMarketDataTest, RunPublishesWithinBatchBoundAcrossUnevenBatches)
+{
+  const std::array<BookConfig, 1> books{
+      BookConfig{.symbol_id_ = kSymbols[0], .max_orders_ = 256, .max_price_levels_ = 16}};
+  SpscQueue<Command> inbound{256};
+  // Outbound holds exactly kMarketDataBatch reports: after 63 ProcessOne() calls plus command 64,
+  // command 65 stalls on the full outbound queue, freezing the first published view at 64.
+  SpscQueue<Report> outbound{mex::kMarketDataBatch};
+  Engine engine{books, kSessionCount, inbound, outbound};
+  auto publisher = mex::MarketDataPublisher::Create(FeedConfig(), 0);
+  ASSERT_TRUE(publisher.has_value()) << publisher.error();
+  engine.SetMarketData(*publisher);
+  mex::MarketBook &market = publisher->ForSymbol(kSymbols[0]);
+  ASSERT_TRUE(market.Take().has_value());
+
+  std::uint64_t next_op = 0;
+  auto push_buy = [&](ClientOrderId p_id)
+  {
+    const Command cmd{.op_number_ = OpNumber{++next_op},
+                      .session_id_ = kA,
+                      .symbol_slot_ = 0,
+                      .order_ = mex::wire::NewOrder{.request_number_ = RequestNumber{p_id},
+                                                    .client_order_id_ = p_id,
+                                                    .symbol_id_ = kSymbols[0],
+                                                    .side_ = Side::Buy,
+                                                    .type_ = mex::wire::OrderType::Limit,
+                                                    .price_ = Price{100},
+                                                    .qty_ = Quantity{1}}};
+    ASSERT_TRUE(inbound.TryPush(cmd));
+  };
+
+  for (ClientOrderId id = 1; id <= mex::kMarketDataBatch - 1; ++id)
+  {
+    push_buy(id);
+    ASSERT_TRUE(engine.ProcessOne());
+  }
+  EXPECT_FALSE(market.Take().has_value());
+
+  for (ClientOrderId id = mex::kMarketDataBatch; id <= 2 * mex::kMarketDataBatch; ++id)
+  {
+    push_buy(id);
+  }
+  std::atomic<bool> done{false};
+  std::jthread engine_thread{[&engine, &done]
+                             {
+                               engine.Run();
+                               done.store(true, std::memory_order_release);
+                             }};
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+  std::optional<mex::MarketDepth> view;
+  while (!view.has_value() && std::chrono::steady_clock::now() < deadline)
+  {
+    view = market.Take();
+    std::this_thread::yield();
+  }
+
+  engine.Stop();
+  // Drain outbound while stopping so an active batch cannot stall shutdown.
+  while (!done.load(std::memory_order_acquire))
+  {
+    static_cast<void>(outbound.TryPop());
+    std::this_thread::yield();
+  }
+  engine_thread.join();
+
+  ASSERT_TRUE(view.has_value());
+  EXPECT_EQ(view->bids_[0].quantity_, mex::kMarketDataBatch);
+}
+
+TEST(EngineTest, CrossingReplaceInsideWrappedCollisionChainUpdatesIndexCleanly)
+{
+  // Capacity 8 (max_orders 4) with keys that share a home slot and wrap around index 0.
+  Harness h{4};
+  const ClientOrderIndex probe{4};
+  const std::vector<ClientOrderId> ids = KeysWithHome(probe, probe.Capacity() - 1, 4);
+  ASSERT_EQ(ids.size(), 4U);
+
+  ASSERT_TRUE(h.Inbound().TryPush(h.Next(Limit(kA, ids[0], Side::Sell, 100, 5))));
+  ASSERT_TRUE(h.Inbound().TryPush(h.Next(Limit(kA, ids[1], Side::Buy, 95, 5))));
+  ASSERT_TRUE(h.Inbound().TryPush(h.Next(Limit(kA, ids[2], Side::Buy, 94, 5))));
+  for (int i = 0; i < 3; ++i)
+  {
+    ASSERT_TRUE(h.EngineRef().ProcessOne());
+  }
+  static_cast<void>(h.Drain());
+
+  // Replacing ids[1] to cross ids[0] removes maker ids[0] and shifts the wrapped chain before
+  // ids[1] is reinserted with its remainder.
+  ASSERT_TRUE(h.Inbound().TryPush(h.Next(ReplaceOf(kA, ids[1], 100, 8))));
+  ASSERT_TRUE(h.EngineRef().ProcessOne());
+  const std::vector<Report> replace_reports = h.Drain();
+  ASSERT_EQ(replace_reports.size(), 3U);
+  const auto *const maker_fill = std::get_if<mex::wire::Fill>(&replace_reports[0].report_);
+  ASSERT_NE(maker_fill, nullptr);
+  EXPECT_EQ(maker_fill->client_order_id_, ids[0]);
+  EXPECT_EQ(maker_fill->price_, Price{100});
+  EXPECT_EQ(maker_fill->qty_, Quantity{5});
+  EXPECT_EQ(maker_fill->leaves_, Quantity{0});
+  EXPECT_EQ(maker_fill->liquidity_, mex::wire::Liquidity::Maker);
+
+  const auto *const taker_fill = std::get_if<mex::wire::Fill>(&replace_reports[1].report_);
+  ASSERT_NE(taker_fill, nullptr);
+  EXPECT_EQ(taker_fill->client_order_id_, ids[1]);
+  EXPECT_EQ(taker_fill->price_, Price{100});
+  EXPECT_EQ(taker_fill->qty_, Quantity{5});
+  EXPECT_EQ(taker_fill->leaves_, Quantity{3});
+  EXPECT_EQ(taker_fill->liquidity_, mex::wire::Liquidity::Taker);
+
+  const auto *const replace_ack = std::get_if<mex::wire::ReplaceAck>(&replace_reports[2].report_);
+  ASSERT_NE(replace_ack, nullptr);
+  EXPECT_EQ(replace_ack->client_order_id_, ids[1]);
+  EXPECT_EQ(replace_ack->price_, Price{100});
+  EXPECT_EQ(replace_ack->leaves_, Quantity{3});
+
+  // Both ids[1] (resting remainder 3) and ids[2] (shifted in the wrapped chain) must cancel
+  // cleanly.
+  ASSERT_TRUE(h.Inbound().TryPush(h.Next(CancelOf(kA, ids[1]))));
+  ASSERT_TRUE(h.Inbound().TryPush(h.Next(CancelOf(kA, ids[2]))));
+  ASSERT_TRUE(h.EngineRef().ProcessOne());
+  ASSERT_TRUE(h.EngineRef().ProcessOne());
+  const std::vector<Report> replies = h.Drain();
+  ASSERT_EQ(replies.size(), 2U);
+  EXPECT_TRUE(std::holds_alternative<mex::wire::CancelAck>(replies[0].report_));
+  EXPECT_TRUE(std::holds_alternative<mex::wire::CancelAck>(replies[1].report_));
 }

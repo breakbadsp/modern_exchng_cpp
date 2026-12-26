@@ -138,18 +138,23 @@ public:
 
 private:
   struct Connection;
+  struct RouteSlot;
   struct Session
   {
     std::optional<std::uint32_t> connection_{}; // index into connections_
     std::uint64_t next_seq_ = 1;
   };
 
+  [[nodiscard]] std::span<std::byte> ReadBuffer(std::uint32_t p_index);
+  [[nodiscard]] std::span<std::byte> SendBuffer(std::uint32_t p_index);
+  [[nodiscard]] const SymbolConfig *FindRoute(wire::SymbolId p_symbol_id) const;
+  [[nodiscard]] std::optional<SessionId> FindSession(const wire::Name &p_name) const;
+
   void PollOnce();
   // Sets up an accepted socket in a free slot, or closes it if there is none.
   void Adopt(UniqueFd p_fd);
   // Handles every complete frame in the read buffer, then keeps the partial rest.
   void ProcessFrames(std::uint32_t p_index);
-  void OnFrame(std::uint32_t p_index, const wire::ClientMessage &p_message);
   void OnLogon(std::uint32_t p_index, const wire::Logon &p_logon);
   template <typename O> void OnOrder(SessionId p_session, const O &p_order);
   void DrainOutbound();
@@ -194,13 +199,19 @@ private:
   void ReleaseIfIdle(std::uint32_t p_index);
 
   std::vector<SymbolConfig> routes_{}; // sorted by symbol_id_
+  std::unique_ptr<RouteSlot[]> route_index_{};
+  std::size_t route_mask_ = 0;
   std::vector<SessionConfig> session_configs_{};
+  std::unique_ptr<SessionId[]> session_index_{};
+  std::size_t session_mask_ = 0;
   std::vector<Session> sessions_{};
   std::vector<EngineQueues> queues_{};
   // The last op number given to a command, over all engines. This counter
   // stands in for the replicated log, which will assign the numbers later.
   OpNumber last_op_{};
   std::unique_ptr<Connection[]> connections_;
+  std::unique_ptr<std::byte[]> read_buffers_;
+  std::unique_ptr<std::byte[]> send_buffers_;
   std::vector<std::uint32_t> free_connections_{};
   std::vector<std::uint32_t> pending_flush_{}; // connections with unsent bytes to try
   GatewaySockets sockets_;

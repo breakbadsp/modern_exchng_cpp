@@ -48,9 +48,14 @@ public:
   [[nodiscard]] std::optional<MarketDepth> Take();
 
 private:
+  // Align each slot to a cache line so concurrent writer and reader never share a boundary line.
+  struct alignas(64) DepthSlot
+  {
+    MarketDepth depth_{};
+  };
   static constexpr unsigned kReady = 4;
   static_assert(std::atomic<unsigned>::is_always_lock_free);
-  std::array<MarketDepth, 3> slots_{};
+  std::array<DepthSlot, 3> slots_{};
   alignas(64) unsigned write_slot_ = 0;
   alignas(64) unsigned read_slot_ = 1;
   alignas(64) std::atomic<unsigned> exchange_slot_{2};

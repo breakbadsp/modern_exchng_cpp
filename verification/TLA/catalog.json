@@ -141,7 +141,7 @@
       "src/main.cpp",
       "src/replicated_exchange.cpp"
     ],
-    "bounds": "One producer, a gateway, capacity one per queue, four commands.",
+    "bounds": "One producer, a gateway, capacity two per queue, four commands.",
     "mutations": [
       {
         "config": "FlowMutation.cfg",

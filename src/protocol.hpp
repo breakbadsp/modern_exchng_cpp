@@ -395,7 +395,7 @@ public:
 
   template <typename F> void Put(const F &p_field)
   {
-    std::memcpy(out_.subspan(offset_, sizeof(F)).data(), &p_field, sizeof(F));
+    std::memcpy(out_.data() + offset_, &p_field, sizeof(F));
     offset_ += sizeof(F);
   }
 
@@ -414,7 +414,7 @@ public:
   // An enum field outside its enumerators marks the frame invalid.
   template <typename F> void Get(F &p_field)
   {
-    std::memcpy(&p_field, in_.subspan(offset_, sizeof(F)).data(), sizeof(F));
+    std::memcpy(&p_field, in_.data() + offset_, sizeof(F));
     offset_ += sizeof(F);
     if constexpr (std::is_enum_v<F>)
     {
@@ -479,8 +479,37 @@ template <typename Variant> struct Decoded
   Variant message_{};
 };
 
+struct FrameResult
+{
+  DecodeStatus status_ = DecodeStatus::NeedMore;
+  std::size_t frame_size_ = 0;
+};
+
 namespace detail
 {
+
+template <typename M, typename Visitor>
+FrameResult DecodeAndVisit(std::span<const std::byte> p_in, std::uint16_t p_length,
+                           Visitor &&p_visitor)
+{
+  if (p_length != kFrameSize<M>)
+  {
+    return {.status_ = DecodeStatus::Malformed};
+  }
+  if (p_in.size() < kFrameSize<M>)
+  {
+    return {.status_ = DecodeStatus::NeedMore};
+  }
+  Reader reader{p_in.subspan(kHeaderSize)};
+  M message{};
+  message.Fields([&reader](auto &...p_field) { (reader.Get(p_field), ...); });
+  if (!reader.Valid())
+  {
+    return {.status_ = DecodeStatus::Malformed};
+  }
+  p_visitor(message);
+  return {.status_ = DecodeStatus::Complete, .frame_size_ = kFrameSize<M>};
+}
 
 template <typename Variant, typename M> Decoded<Variant> DecodeBody(std::span<const std::byte> p_in)
 {
@@ -490,7 +519,7 @@ template <typename Variant, typename M> Decoded<Variant> DecodeBody(std::span<co
   {
     reader.Get(result.seq_);
   }
-  M message{};
+  M &message = result.message_.template emplace<M>();
   message.Fields([&reader](auto &...p_field) { (reader.Get(p_field), ...); });
   if (!reader.Valid())
   {
@@ -499,7 +528,6 @@ template <typename Variant, typename M> Decoded<Variant> DecodeBody(std::span<co
   }
   result.status_ = DecodeStatus::Complete;
   result.frame_size_ = kFrameSize<M>;
-  result.message_ = message;
   return result;
 }
 
@@ -542,6 +570,35 @@ Decoded<Variant> DecodeFrame(std::span<const std::byte> p_in, std::index_sequenc
 }
 
 } // namespace detail
+
+// Decodes the first client frame in p_in and passes it directly to p_visitor,
+// avoiding std::variant construction and re-dispatch on the hot path.
+template <typename Visitor>
+[[nodiscard]] inline FrameResult VisitClientFrame(std::span<const std::byte> p_in,
+                                                  Visitor &&p_visitor)
+{
+  if (p_in.size() < kHeaderSize)
+  {
+    return {.status_ = DecodeStatus::NeedMore};
+  }
+  std::uint16_t length = 0;
+  MsgType type{};
+  std::memcpy(&length, p_in.data(), sizeof(length));
+  std::memcpy(&type, p_in.data() + sizeof(length), sizeof(type));
+  switch (type)
+  {
+  case MsgType::NewOrder:
+    return detail::DecodeAndVisit<NewOrder>(p_in, length, p_visitor);
+  case MsgType::Cancel:
+    return detail::DecodeAndVisit<Cancel>(p_in, length, p_visitor);
+  case MsgType::Replace:
+    return detail::DecodeAndVisit<Replace>(p_in, length, p_visitor);
+  case MsgType::Logon:
+    return detail::DecodeAndVisit<Logon>(p_in, length, p_visitor);
+  default:
+    return {.status_ = DecodeStatus::Malformed};
+  }
+}
 
 // Decodes the first frame in p_in, sent by a client.
 [[nodiscard]] inline Decoded<ClientMessage> DecodeClientFrame(std::span<const std::byte> p_in)

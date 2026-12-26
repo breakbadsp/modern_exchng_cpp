@@ -44,12 +44,47 @@ constexpr std::uint64_t kMaxSqEntries = 32768; // IORING_MAX_ENTRIES
 constexpr std::uint32_t kCqPerSq = 2;          // room for a burst of accepts
 
 // The SINGLE_ISSUER ring starts disabled, so that the gateway thread, not the
-// thread that opens it, becomes its issuer. COOP_TASKRUN with TASKRUN_FLAG: the
-// kernel does not interrupt the loop to post completions, but sets a flag that
-// io_uring_peek_cqe checks, and only then enters the kernel to run that work.
+// thread that opens it, becomes its issuer. COOP_TASKRUN with TASKRUN_FLAG
+// avoids interrupting the loop to post completions and lets peek enter the
+// kernel only when task work is pending.
 constexpr std::uint32_t kRingFlags =
     IORING_SETUP_SINGLE_ISSUER | IORING_SETUP_R_DISABLED | IORING_SETUP_COOP_TASKRUN |
     IORING_SETUP_TASKRUN_FLAG | IORING_SETUP_SUBMIT_ALL | IORING_SETUP_CQSIZE | IORING_SETUP_CLAMP;
+
+constexpr std::uint32_t kCqeBatch = 64;
+constexpr std::size_t kDrainBatch = 64;
+constexpr std::uint32_t kInvalidSlot = ~std::uint32_t{0};
+constexpr SessionId kInvalidSession = ~SessionId{0};
+constexpr std::uint64_t kGoldenRatio = 0x9E3779B97F4A7C15ULL;
+
+struct Completion
+{
+  std::uint64_t user_data_ = 0;
+  std::int32_t result_ = 0;
+  std::uint32_t flags_ = 0;
+};
+
+[[nodiscard]] constexpr std::uint64_t Mix64(std::uint64_t p_value)
+{
+  std::uint64_t hash = p_value;
+  hash = (hash ^ (hash >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+  hash = (hash ^ (hash >> 27U)) * 0x94D049BB133111EBULL;
+  return hash ^ (hash >> 31U);
+}
+
+[[nodiscard]] std::uint64_t HashName(const wire::Name &p_name)
+{
+  std::uint64_t lo = 0;
+  std::uint64_t hi = 0;
+  std::memcpy(&lo, p_name.data(), sizeof(lo));
+  std::memcpy(&hi, p_name.data() + sizeof(lo), sizeof(hi));
+  return Mix64(lo ^ (hi * kGoldenRatio));
+}
+
+[[nodiscard]] constexpr std::uint64_t HashSymbol(wire::SymbolId p_symbol_id)
+{
+  return (std::uint64_t{p_symbol_id} * kGoldenRatio) >> 32U;
+}
 
 // After Stop(): how long Run() waits for cancelled I/O before it gives up.
 constexpr std::uint32_t kStopWaits = 100;
@@ -265,6 +300,12 @@ std::expected<GatewaySockets, std::string> OpenGatewaySockets(const GatewayConfi
       .listener_ = std::move(listener->fd_), .ring_ = std::move(*ring), .port_ = listener->port_};
 }
 
+struct Gateway::RouteSlot
+{
+  wire::SymbolId symbol_id_ = 0;
+  std::uint32_t route_index_ = kInvalidSlot;
+};
+
 struct Gateway::Connection
 {
   UniqueFd fd_{};
@@ -274,25 +315,50 @@ struct Gateway::Connection
   std::size_t send_end_ = 0;
   bool pending_flush_ = false; // the index is in Gateway::pending_flush_
   // While recv_in_flight_ the kernel writes the free tail of
-  // read_; while send_in_flight_ it reads send_ from send_begin_ on.
+  // read_buffers_; while send_in_flight_ it reads send_buffers_ from send_begin_.
   std::uint32_t generation_ = 0; // in the user data of this slot's operations
   bool recv_in_flight_ = false;
   bool send_in_flight_ = false;
-  std::array<std::byte, kReadBufferSize> read_{};
-  std::array<std::byte, kSendBufferSize> send_{};
 };
 
 Gateway::Gateway(const Config &p_config, GatewaySockets p_sockets,
                  std::span<const EngineQueues> p_queues)
-    : routes_(p_config.symbols_), session_configs_(p_config.sessions_),
+    : routes_(p_config.symbols_),
+      route_mask_(std::bit_ceil(std::max<std::size_t>(2, 4 * p_config.symbols_.size())) - 1),
+      session_configs_(p_config.sessions_),
+      session_mask_(std::bit_ceil(std::max<std::size_t>(2, 2 * p_config.sessions_.size())) - 1),
       sessions_(p_config.sessions_.size()), queues_(p_queues.begin(), p_queues.end()),
       connections_(std::make_unique<Connection[]>(p_config.gateway_.max_connections_)),
+      read_buffers_(std::make_unique_for_overwrite<std::byte[]>(
+          std::size_t{p_config.gateway_.max_connections_} * kReadBufferSize)),
+      send_buffers_(std::make_unique_for_overwrite<std::byte[]>(
+          std::size_t{p_config.gateway_.max_connections_} * kSendBufferSize)),
       sockets_(std::move(p_sockets))
 {
   std::ranges::sort(routes_, {}, &SymbolConfig::symbol_id_);
-  for ([[maybe_unused]] const SymbolConfig &route : routes_)
+  route_index_ = std::make_unique<RouteSlot[]>(route_mask_ + 1);
+  for (std::uint32_t index = 0; index < routes_.size(); ++index)
   {
-    contract_assert(route.engine_ < queues_.size());
+    contract_assert(routes_[index].engine_ < queues_.size());
+    std::size_t slot =
+        static_cast<std::size_t>(HashSymbol(routes_[index].symbol_id_)) & route_mask_;
+    while (route_index_[slot].route_index_ != kInvalidSlot)
+    {
+      slot = (slot + 1) & route_mask_;
+    }
+    route_index_[slot] = {.symbol_id_ = routes_[index].symbol_id_, .route_index_ = index};
+  }
+  session_index_ = std::make_unique_for_overwrite<SessionId[]>(session_mask_ + 1);
+  std::fill_n(session_index_.get(), session_mask_ + 1, kInvalidSession);
+  for (SessionId id = 0; id < session_configs_.size(); ++id)
+  {
+    std::size_t slot =
+        static_cast<std::size_t>(HashName(session_configs_[id].session_name_)) & session_mask_;
+    while (session_index_[slot] != kInvalidSession)
+    {
+      slot = (slot + 1) & session_mask_;
+    }
+    session_index_[slot] = id;
   }
   const std::uint32_t max_connections = p_config.gateway_.max_connections_;
   free_connections_.reserve(max_connections);
@@ -305,6 +371,52 @@ Gateway::Gateway(const Config &p_config, GatewaySockets p_sockets,
 }
 
 Gateway::~Gateway() = default;
+
+std::span<std::byte> Gateway::ReadBuffer(std::uint32_t p_index)
+{
+  return {read_buffers_.get() + std::size_t{p_index} * kReadBufferSize, kReadBufferSize};
+}
+
+std::span<std::byte> Gateway::SendBuffer(std::uint32_t p_index)
+{
+  return {send_buffers_.get() + std::size_t{p_index} * kSendBufferSize, kSendBufferSize};
+}
+
+const SymbolConfig *Gateway::FindRoute(wire::SymbolId p_symbol_id) const
+{
+  std::size_t slot = static_cast<std::size_t>(HashSymbol(p_symbol_id)) & route_mask_;
+  while (true)
+  {
+    const RouteSlot &entry = route_index_[slot];
+    if (entry.route_index_ == kInvalidSlot)
+    {
+      return nullptr;
+    }
+    if (entry.symbol_id_ == p_symbol_id)
+    {
+      return &routes_[entry.route_index_];
+    }
+    slot = (slot + 1) & route_mask_;
+  }
+}
+
+std::optional<SessionId> Gateway::FindSession(const wire::Name &p_name) const
+{
+  std::size_t slot = static_cast<std::size_t>(HashName(p_name)) & session_mask_;
+  while (true)
+  {
+    const SessionId id = session_index_[slot];
+    if (id == kInvalidSession)
+    {
+      return std::nullopt;
+    }
+    if (session_configs_[id].session_name_ == p_name)
+    {
+      return id;
+    }
+    slot = (slot + 1) & session_mask_;
+  }
+}
 
 void Gateway::Run()
 {
@@ -352,78 +464,66 @@ void Gateway::Adopt(UniqueFd p_fd)
 void Gateway::ProcessFrames(std::uint32_t p_index)
 {
   Connection &connection = connections_[p_index];
+  const std::span<std::byte> read_buf = ReadBuffer(p_index);
   std::size_t offset = 0;
   while (connection.fd_.IsOpen())
   {
-    const auto decoded = wire::DecodeClientFrame(
-        std::span{connection.read_}.first(connection.read_size_).subspan(offset));
-    if (decoded.status_ == wire::DecodeStatus::NeedMore)
+    const auto result =
+        wire::VisitClientFrame(read_buf.first(connection.read_size_).subspan(offset),
+                               [this, p_index, &connection]<typename M>(const M &p_message)
+                               {
+                                 if constexpr (std::is_same_v<M, wire::Logon>)
+                                 {
+                                   if (!connection.session_.has_value())
+                                   {
+                                     OnLogon(p_index, p_message);
+                                   }
+                                   else
+                                   {
+                                     Close(p_index); // a second Logon on a logged-on connection
+                                   }
+                                 }
+                                 else if (!connection.session_.has_value())
+                                 {
+                                   Close(p_index); // the first frame must be a Logon
+                                 }
+                                 else
+                                 {
+                                   OnOrder(*connection.session_, p_message);
+                                 }
+                               });
+    if (result.status_ == wire::DecodeStatus::NeedMore)
     {
       break;
     }
-    if (decoded.status_ == wire::DecodeStatus::Malformed)
+    if (result.status_ == wire::DecodeStatus::Malformed)
     {
       Close(p_index);
       return;
     }
-    offset += decoded.frame_size_;
-    OnFrame(p_index, decoded.message_);
+    offset += result.frame_size_;
   }
   if (!connection.fd_.IsOpen())
   {
     return;
   }
-  std::memmove(connection.read_.data(), connection.read_.data() + offset,
-               connection.read_size_ - offset);
-  connection.read_size_ -= offset;
-}
-
-void Gateway::OnFrame(std::uint32_t p_index, const wire::ClientMessage &p_message)
-{
-  const std::optional<SessionId> session = connections_[p_index].session_;
-  const auto *logon = std::get_if<wire::Logon>(&p_message);
-  if (!session.has_value())
+  const std::size_t remaining = connection.read_size_ - offset;
+  if (remaining > 0)
   {
-    // The first frame must be a Logon; anything else closes the connection.
-    if (logon != nullptr)
-    {
-      OnLogon(p_index, *logon);
-    }
-    else
-    {
-      Close(p_index);
-    }
-    return;
+    std::memmove(read_buf.data(), read_buf.data() + offset, remaining);
   }
-  if (const auto *order = std::get_if<wire::NewOrder>(&p_message))
-  {
-    OnOrder(*session, *order);
-  }
-  else if (const auto *cancel = std::get_if<wire::Cancel>(&p_message))
-  {
-    OnOrder(*session, *cancel);
-  }
-  else if (const auto *replace = std::get_if<wire::Replace>(&p_message))
-  {
-    OnOrder(*session, *replace);
-  }
-  else
-  {
-    Close(p_index); // a second Logon on a logged-on connection
-  }
+  connection.read_size_ = remaining;
 }
 
 void Gateway::OnLogon(std::uint32_t p_index, const wire::Logon &p_logon)
 {
-  const auto config =
-      std::ranges::find(session_configs_, p_logon.session_name_, &SessionConfig::session_name_);
+  const std::optional<SessionId> found = FindSession(p_logon.session_name_);
   std::optional<wire::Reason> reason{};
-  if (config == session_configs_.end() || config->token_ != p_logon.token_)
+  if (!found.has_value() || session_configs_[*found].token_ != p_logon.token_)
   {
     reason = wire::Reason::BadCredentials;
   }
-  else if (sessions_[static_cast<std::size_t>(config - session_configs_.begin())]
-               .connection_.has_value())
+  else if (sessions_[*found].connection_.has_value())
   {
     reason = wire::Reason::AlreadyLoggedOn;
   }
@@ -436,7 +536,7 @@ void Gateway::OnLogon(std::uint32_t p_index, const wire::Logon &p_logon)
     Close(p_index);
     return;
   }
-  const auto session_id = static_cast<SessionId>(config - session_configs_.begin());
+  const SessionId session_id = *found;
   sessions_[session_id] = Session{.connection_ = p_index, .next_seq_ = kFirstSeq};
   connections_[p_index].session_ = session_id;
   SendToSession(session_id, wire::LogonAck{});
@@ -444,9 +544,8 @@ void Gateway::OnLogon(std::uint32_t p_index, const wire::Logon &p_logon)
 
 template <typename O> void Gateway::OnOrder(SessionId p_session, const O &p_order)
 {
-  const auto route =
-      std::ranges::lower_bound(routes_, p_order.symbol_id_, {}, &SymbolConfig::symbol_id_);
-  if (route == routes_.end() || route->symbol_id_ != p_order.symbol_id_)
+  const SymbolConfig *const route = FindRoute(p_order.symbol_id_);
+  if (route == nullptr)
   {
     SendToSession(p_session, RejectOf(p_order, wire::Reason::UnknownSymbol));
     return;
@@ -457,16 +556,21 @@ template <typename O> void Gateway::OnOrder(SessionId p_session, const O &p_orde
     return;
   }
   // A command that is not queued takes no place in the order.
-  const Command command{.op_number_ = OpNumber{last_op_.value_ + 1},
-                        .session_id_ = p_session,
-                        .symbol_slot_ = route->slot_,
-                        .order_ = p_order};
-  if (!queues_[route->engine_].inbound_.TryPush(command))
+  const OpNumber next_op{last_op_.value_ + 1};
+  const bool pushed = queues_[route->engine_].inbound_.TryPushWith(
+      [next_op, p_session, slot = route->slot_, &p_order](Command &p_slot)
+      {
+        p_slot.op_number_ = next_op;
+        p_slot.session_id_ = p_session;
+        p_slot.symbol_slot_ = slot;
+        p_slot.order_.template emplace<O>(p_order);
+      });
+  if (!pushed)
   {
     SendToSession(p_session, RejectOf(p_order, wire::Reason::SystemBusy));
     return;
   }
-  last_op_ = command.op_number_;
+  last_op_ = next_op;
 }
 
 void Gateway::DrainOutbound()
@@ -474,15 +578,24 @@ void Gateway::DrainOutbound()
   for (const EngineQueues &queues : queues_)
   {
     // At most one ring's worth per pass, so a busy engine cannot starve the sockets.
-    for (std::size_t budget = queues.outbound_.Capacity(); budget > 0; --budget)
+    std::size_t remaining = queues.outbound_.Capacity();
+    const std::size_t chunk =
+        std::min(kDrainBatch, std::max<std::size_t>(1, queues.outbound_.Capacity() / 4));
+    while (remaining > 0)
     {
-      const std::optional<Report> report = queues.outbound_.TryPop();
-      if (!report.has_value())
+      const std::size_t limit = std::min(remaining, chunk);
+      const std::size_t count = queues.outbound_.ConsumeBatch(
+          limit,
+          [this](const Report &p_report)
+          {
+            std::visit([this, session = p_report.session_id_](const auto &p_message)
+                       { SendToSession(session, p_message); }, p_report.report_);
+          });
+      if (count < limit)
       {
         break;
       }
-      std::visit([this, &report](const auto &p_message)
-                 { SendToSession(report->session_id_, p_message); }, report->report_);
+      remaining -= count;
     }
   }
 }
@@ -524,7 +637,7 @@ bool Gateway::Append(std::uint32_t p_index, std::uint64_t p_seq, const M &p_mess
     }
   }
   static_cast<void>(
-      wire::Encode(p_seq, p_message, std::span{connection.send_}.subspan(connection.send_end_)));
+      wire::Encode(p_seq, p_message, SendBuffer(p_index).subspan(connection.send_end_)));
   connection.send_end_ += kSize;
   MarkPendingFlush(p_index);
   return true;
@@ -560,19 +673,24 @@ bool Gateway::MakeRoom(std::uint32_t p_index)
 void Gateway::Compact(std::uint32_t p_index)
 {
   Connection &connection = connections_[p_index];
-  std::memmove(connection.send_.data(), connection.send_.data() + connection.send_begin_,
-               connection.send_end_ - connection.send_begin_);
-  connection.send_end_ -= connection.send_begin_;
+  const std::size_t remaining = connection.send_end_ - connection.send_begin_;
+  if (remaining > 0 && connection.send_begin_ > 0)
+  {
+    const std::span<std::byte> send_buf = SendBuffer(p_index);
+    std::memmove(send_buf.data(), send_buf.data() + connection.send_begin_, remaining);
+  }
+  connection.send_end_ = remaining;
   connection.send_begin_ = 0;
 }
 
 bool Gateway::Write(std::uint32_t p_index)
 {
   Connection &connection = connections_[p_index];
+  const std::span<std::byte> send_buf = SendBuffer(p_index);
   while (connection.send_begin_ < connection.send_end_)
   {
-    const std::span<const std::byte> unsent = std::span{connection.send_}.subspan(
-        connection.send_begin_, connection.send_end_ - connection.send_begin_);
+    const std::span<const std::byte> unsent =
+        send_buf.subspan(connection.send_begin_, connection.send_end_ - connection.send_begin_);
     const ssize_t sent = ::send(connection.fd_.Get(), unsent.data(), unsent.size(), MSG_NOSIGNAL);
     if (sent < 0 && errno == EINTR)
     {
@@ -668,24 +786,39 @@ void Gateway::PollUring()
   io_uring *const ring = sockets_.ring_.Get();
   if (io_uring_sq_ready(ring) > 0)
   {
-    static_cast<void>(io_uring_submit(ring));
+    static_cast<void>(io_uring_submit_and_get_events(ring));
   }
-  // At most one CQ's worth per pass. io_uring_peek_cqe enters the kernel only
-  // when completion work is pending (IORING_SQ_TASKRUN) or the CQ overflowed.
-  for (std::uint32_t budget = uring_cq_entries_; budget > 0; --budget)
+  else if (io_uring_cq_ready(ring) == 0)
   {
     io_uring_cqe *cqe = nullptr;
     if (io_uring_peek_cqe(ring, &cqe) != 0)
     {
+      return;
+    }
+  }
+  // At most one CQ's worth per pass. Copy and advance before dispatch so
+  // handlers that submit cannot overflow the CQ.
+  std::uint32_t remaining = uring_cq_entries_;
+  while (remaining > 0)
+  {
+    std::array<io_uring_cqe *, kCqeBatch> raw{};
+    const unsigned limit = std::min(remaining, kCqeBatch);
+    const unsigned count = io_uring_peek_batch_cqe(ring, raw.data(), limit);
+    if (count == 0)
+    {
       break;
     }
-    // Copy and release the entry first: a handler may submit, and the kernel
-    // may then post more entries.
-    const std::uint64_t user_data = io_uring_cqe_get_data64(cqe);
-    const std::int32_t result = cqe->res;
-    const std::uint32_t flags = cqe->flags;
-    io_uring_cqe_seen(ring, cqe);
-    OnCompletion(user_data, result, flags);
+    std::array<Completion, kCqeBatch> batch{};
+    for (unsigned index = 0; index < count; ++index)
+    {
+      batch[index] = {io_uring_cqe_get_data64(raw[index]), raw[index]->res, raw[index]->flags};
+    }
+    io_uring_cq_advance(ring, count);
+    for (unsigned index = 0; index < count; ++index)
+    {
+      OnCompletion(batch[index].user_data_, batch[index].result_, batch[index].flags_);
+    }
+    remaining -= count;
   }
 }
 
@@ -844,7 +977,7 @@ void Gateway::ArmRecv(std::uint32_t p_index)
   // Compaction leaves less than one frame, and the buffer holds several.
   contract_assert(connection.read_size_ < kReadBufferSize);
   contract_assert(!connection.recv_in_flight_);
-  const std::span<std::byte> space = std::span{connection.read_}.subspan(connection.read_size_);
+  const std::span<std::byte> space = ReadBuffer(p_index).subspan(connection.read_size_);
   io_uring_sqe *const sqe = GetSqe(sockets_.ring_.Get());
   io_uring_prep_recv(sqe, connection.fd_.Get(), space.data(), space.size(), 0);
   io_uring_sqe_set_data64(sqe, UserData(Op::Recv, connection.generation_, p_index));
@@ -859,7 +992,7 @@ void Gateway::SubmitSend(std::uint32_t p_index)
   {
     return;
   }
-  const std::span<const std::byte> unsent = std::span{connection.send_}.subspan(
+  const std::span<const std::byte> unsent = SendBuffer(p_index).subspan(
       connection.send_begin_, connection.send_end_ - connection.send_begin_);
   io_uring_sqe *const sqe = GetSqe(sockets_.ring_.Get());
   io_uring_prep_send(sqe, connection.fd_.Get(), unsent.data(), unsent.size(), MSG_NOSIGNAL);

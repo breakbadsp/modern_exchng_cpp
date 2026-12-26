@@ -140,4 +140,25 @@ TEST(SpscQueueTest, TwoThreadsTinyRing) { RunTwoThreadStress(2, 200'000); }
 
 TEST(SpscQueueTest, TwoThreadsLargeRing) { RunTwoThreadStress(1024, 2'000'000); }
 
+TEST(SpscQueueTest, TryPushWithAndConsumeBatchWrapCleanly)
+{
+  SpscQueue<std::uint64_t> queue{4};
+  std::uint64_t next_push = 0;
+  std::uint64_t next_pop = 0;
+  for (int round = 0; round < 100; ++round)
+  {
+    for (int i = 0; i < 3; ++i)
+    {
+      ASSERT_TRUE(queue.TryPushWith([&next_push](std::uint64_t &p_slot) { p_slot = next_push++; }));
+    }
+    const std::size_t popped = queue.ConsumeBatch(2, [&next_pop](const std::uint64_t &p_item)
+                                                  { EXPECT_EQ(p_item, next_pop++); });
+    EXPECT_EQ(popped, 2U);
+    ASSERT_TRUE(queue.TryConsume([&next_pop](const std::uint64_t &p_item)
+                                 { EXPECT_EQ(p_item, next_pop++); }));
+    EXPECT_EQ(queue.ConsumeBatch(4, [](const std::uint64_t &) { FAIL(); }), 0U);
+  }
+  EXPECT_EQ(next_pop, 300U);
+}
+
 } // namespace

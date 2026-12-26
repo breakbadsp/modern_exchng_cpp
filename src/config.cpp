@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -18,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -41,11 +43,28 @@ struct GatewayKeys
   std::optional<std::uint32_t> outbound_queue_capacity_{};
 };
 
+struct NameHash
+{
+  [[nodiscard]] std::size_t operator()(const wire::Name &p_name) const noexcept
+  {
+    std::uint64_t lo = 0;
+    std::uint64_t hi = 0;
+    std::memcpy(&lo, p_name.data(), sizeof(lo));
+    std::memcpy(&hi, p_name.data() + sizeof(lo), sizeof(hi));
+    std::uint64_t h = lo ^ (hi * 0x9E3779B97F4A7C15ULL);
+    h = (h ^ (h >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    h = (h ^ (h >> 27U)) * 0x94D049BB133111EBULL;
+    return static_cast<std::size_t>(h ^ (h >> 31U));
+  }
+};
+
 struct ParseState
 {
   Config config_{};
   std::size_t line_ = 0;                    // line being parsed, 1-based
   std::vector<std::size_t> engine_lines_{}; // line of each engine record
+  std::unordered_set<wire::SymbolId> symbol_ids_{};
+  std::unordered_set<wire::Name, NameHash> session_names_{};
   GatewayKeys gateway_{};
 };
 
@@ -160,8 +179,7 @@ template <typename T>
     return std::unexpected(
         std::format("min_price {} is greater than max_price {}", *min_price, *max_price));
   }
-  if (std::ranges::find(config.symbols_, *symbol_id, &SymbolConfig::symbol_id_) !=
-      config.symbols_.end())
+  if (!p_state.symbol_ids_.insert(*symbol_id).second)
   {
     return std::unexpected(std::format("duplicate symbol_id {}", *symbol_id));
   }
@@ -193,7 +211,7 @@ template <typename T>
   }
   const wire::Name name = ToName(session_name);
   std::vector<SessionConfig> &sessions = p_state.config_.sessions_;
-  if (std::ranges::find(sessions, name, &SessionConfig::session_name_) != sessions.end())
+  if (!p_state.session_names_.insert(name).second)
   {
     return std::unexpected(std::format("duplicate session_name '{}'", session_name));
   }

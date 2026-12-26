@@ -2,6 +2,7 @@
 
 #include "market_data.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +18,7 @@ namespace
 {
 
 constexpr std::uint64_t kGoldenRatio = 0x9E3779B97F4A7C15ULL;
+constexpr std::size_t kEngineInboundBatch = 16;
 
 // splitmix64 finalizer.
 [[nodiscard]] constexpr std::uint64_t Finalize(std::uint64_t p_value)
@@ -99,14 +101,29 @@ private:
 } // namespace
 
 ClientOrderIndex::ClientOrderIndex(std::uint32_t p_max_orders)
-    : mask_(std::bit_ceil(std::size_t{2} * p_max_orders) - 1),
-      entries_(std::make_unique<Entry[]>(mask_ + 1)), size_(0), max_size_(p_max_orders)
+    : mask_(std::bit_ceil(std::size_t{2} * p_max_orders) - 1), entries_(mask_ + 1), size_(0),
+      max_size_(p_max_orders)
 {
+  AdviseHugePages(entries_.get(), (mask_ + 1) * sizeof(Entry));
+  for (std::size_t i = 0; i <= mask_; ++i)
+  {
+    std::construct_at(entries_.get() + i);
+  }
 }
 
 std::size_t ClientOrderIndex::HomeSlot(SessionId p_owner,
                                        wire::ClientOrderId p_client_order_id) const
 {
+  // Keep 4 consecutive client order ids (one 64-byte cache line) together while
+  // hashing groups uniformly across lines.
+  constexpr std::size_t kLineSlots = 4;
+  if (mask_ >= kLineSlots - 1)
+  {
+    const std::uint64_t group = p_client_order_id >> 2U;
+    const std::uint64_t hash = Finalize(group ^ (std::uint64_t{p_owner} * kGoldenRatio));
+    return ((static_cast<std::size_t>(hash) << 2U) & mask_) |
+           static_cast<std::size_t>(p_client_order_id & (kLineSlots - 1));
+  }
   const std::uint64_t hash = Finalize(p_client_order_id ^ (std::uint64_t{p_owner} * kGoldenRatio));
   return static_cast<std::size_t>(hash) & mask_;
 }
@@ -130,32 +147,61 @@ std::size_t ClientOrderIndex::SlotOf(SessionId p_owner, wire::ClientOrderId p_cl
   return slot;
 }
 
+std::size_t ClientOrderIndex::FindSlot(SessionId p_owner,
+                                       wire::ClientOrderId p_client_order_id) const
+{
+  return SlotOf(p_owner, p_client_order_id);
+}
+
+OrderId ClientOrderIndex::SlotOrderId(std::size_t p_slot) const
+{
+  return entries_[p_slot].order_id_;
+}
+
 std::optional<OrderId> ClientOrderIndex::Find(SessionId p_owner,
                                               wire::ClientOrderId p_client_order_id) const
 {
-  const Entry &entry = entries_[SlotOf(p_owner, p_client_order_id)];
-  if (entry.order_id_ == kInvalidOrderId)
+  const OrderId order_id = entries_[SlotOf(p_owner, p_client_order_id)].order_id_;
+  if (order_id == kInvalidOrderId)
   {
     return std::nullopt;
   }
-  return entry.order_id_;
+  return order_id;
 }
 
-void ClientOrderIndex::Insert(const SessionId p_owner, const wire::ClientOrderId p_client_order_id,
-                              const OrderId p_order_id)
+void ClientOrderIndex::InsertAt(std::size_t p_slot, SessionId p_owner,
+                                wire::ClientOrderId p_client_order_id, OrderId p_order_id)
 {
-  Entry &entry = entries_[SlotOf(p_owner, p_client_order_id)];
+  Entry &entry = entries_[p_slot];
   contract_assert(entry.order_id_ == kInvalidOrderId);
   entry = Entry{.client_order_id_ = p_client_order_id, .owner_ = p_owner, .order_id_ = p_order_id};
   ++size_;
 }
 
-void ClientOrderIndex::Erase(const SessionId p_owner, const wire::ClientOrderId p_client_order_id)
+void ClientOrderIndex::UpdateAt(std::size_t p_slot, OrderId p_order_id)
 {
-  std::size_t hole = SlotOf(p_owner, p_client_order_id);
+  Entry &entry = entries_[p_slot];
+  contract_assert(entry.order_id_ != kInvalidOrderId);
+  entry.order_id_ = p_order_id;
+}
+
+void ClientOrderIndex::Insert(const SessionId p_owner, const wire::ClientOrderId p_client_order_id,
+                              const OrderId p_order_id)
+{
+  InsertAt(SlotOf(p_owner, p_client_order_id), p_owner, p_client_order_id, p_order_id);
+}
+
+void ClientOrderIndex::EraseAt(std::size_t p_slot)
+{
+  std::size_t hole = p_slot;
   contract_assert(entries_[hole].order_id_ != kInvalidOrderId);
   // Backward shift: move each later entry of the run into the hole if the hole
   // lies between its home slot and where it is now, so every probe still finds it.
+  // Cache the last hashed 4-id group so adjacent entries on the same line skip re-hashing.
+  bool have_cached = false;
+  SessionId cached_owner = 0;
+  std::uint64_t cached_group = 0;
+  std::size_t cached_base = 0;
   std::size_t next = hole;
   for (std::size_t probes = 0; probes < mask_; ++probes)
   {
@@ -165,7 +211,20 @@ void ClientOrderIndex::Erase(const SessionId p_owner, const wire::ClientOrderId 
     {
       break;
     }
-    const std::size_t home = HomeSlot(entry.owner_, entry.client_order_id_);
+    std::size_t home = 0;
+    if (mask_ >= 3 && have_cached && entry.owner_ == cached_owner &&
+        (entry.client_order_id_ >> 2U) == cached_group)
+    {
+      home = cached_base | static_cast<std::size_t>(entry.client_order_id_ & 3U);
+    }
+    else
+    {
+      home = HomeSlot(entry.owner_, entry.client_order_id_);
+      have_cached = true;
+      cached_owner = entry.owner_;
+      cached_group = entry.client_order_id_ >> 2U;
+      cached_base = home & ~std::size_t{3};
+    }
     if (((next - home) & mask_) >= ((next - hole) & mask_))
     {
       entries_[hole] = entry;
@@ -174,6 +233,11 @@ void ClientOrderIndex::Erase(const SessionId p_owner, const wire::ClientOrderId 
   }
   entries_[hole] = Entry{};
   --size_;
+}
+
+void ClientOrderIndex::Erase(const SessionId p_owner, const wire::ClientOrderId p_client_order_id)
+{
+  EraseAt(SlotOf(p_owner, p_client_order_id));
 }
 
 std::size_t ClientOrderIndex::Capacity() const { return mask_ + 1; }
@@ -192,12 +256,16 @@ void ClientOrderIndex::Clear()
 struct Engine::Instrument
 {
   explicit Instrument(const BookConfig &p_config)
-      : book_(p_config.max_orders_, p_config.max_price_levels_),
-        meta_(std::make_unique<OrderMeta[]>(p_config.max_orders_)), index_(p_config.max_orders_),
-        symbol_id_(p_config.symbol_id_),
-        restore_orders_(std::make_unique<Book::RestingOrder[]>(p_config.max_orders_)),
-        restore_free_(std::make_unique<OrderId[]>(p_config.max_orders_))
+      : book_(p_config.max_orders_, p_config.max_price_levels_), meta_(p_config.max_orders_),
+        index_(p_config.max_orders_), symbol_id_(p_config.symbol_id_),
+        restore_orders_(p_config.max_orders_),
+        restore_free_(std::make_unique_for_overwrite<OrderId[]>(p_config.max_orders_))
   {
+    AdviseHugePages(meta_.get(), std::size_t{p_config.max_orders_} * sizeof(OrderMeta));
+    for (std::uint32_t i = 0; i < p_config.max_orders_; ++i)
+    {
+      std::construct_at(meta_.get() + i);
+    }
   }
 
   // Adds the resting orders of one side: its levels in ladder order, and the
@@ -302,8 +370,9 @@ struct Engine::Instrument
           return false;
         }
         const auto order_slot = static_cast<OrderId>(slot);
-        restore_orders_[p_order_count++] = Book::RestingOrder{
-            order_slot, p_side, price, Quantity{static_cast<std::uint32_t>(quantity)}};
+        std::construct_at(&restore_orders_[p_order_count++],
+                          Book::RestingOrder{order_slot, p_side, price,
+                                             Quantity{static_cast<std::uint32_t>(quantity)}});
         OrderMeta &meta = meta_[order_slot];
         meta.owner_ = static_cast<SessionId>(owner);
         meta.client_order_id_ = client_id;
@@ -352,12 +421,12 @@ struct Engine::Instrument
   }
 
   Book book_;
-  std::unique_ptr<OrderMeta[]> meta_;
+  RawArray<OrderMeta> meta_;
   ClientOrderIndex index_;
   wire::SymbolId symbol_id_;
   MarketBook *market_book_ = nullptr;
   bool market_stale_ = false; // in Engine::stale_markets_
-  std::unique_ptr<Book::RestingOrder[]> restore_orders_;
+  RawArray<Book::RestingOrder> restore_orders_;
   std::unique_ptr<OrderId[]> restore_free_;
 };
 
@@ -377,16 +446,18 @@ Engine::~Engine() = default;
 
 bool Engine::ProcessOne()
 {
-  const std::optional<Command> command = inbound_.TryPop();
-  if (!command.has_value())
+  const bool popped = inbound_.TryConsume([this](const Command &p_command) { Apply(p_command); });
+  if (!popped)
   {
     // No later command is waiting to replace the view, so publish it now.
-    PublishMarketData();
+    if (!stale_markets_.empty())
+    {
+      PublishMarketData();
+    }
     return false;
   }
-  Apply(*command);
   // Under steady load the queue may never be empty. This limits the age of a view.
-  if (++commands_since_publish_ == kMarketDataBatch)
+  if (!stale_markets_.empty() && ++commands_since_publish_ == kMarketDataBatch)
   {
     PublishMarketData();
   }
@@ -550,9 +621,31 @@ void Engine::RefreshMarketData()
 
 void Engine::Run()
 {
+  const std::size_t max_batch =
+      std::min<std::size_t>(kEngineInboundBatch, std::max<std::size_t>(1, inbound_.Capacity() / 8));
   while (!stop_.load(std::memory_order_relaxed))
   {
-    static_cast<void>(ProcessOne());
+    const std::size_t publish_budget =
+        stale_markets_.empty() ? kMarketDataBatch : kMarketDataBatch - commands_since_publish_;
+    const std::size_t limit = std::min(max_batch, publish_budget);
+    const std::size_t count =
+        inbound_.ConsumeBatch(limit, [this](const Command &p_command) { Apply(p_command); });
+    if (count == 0)
+    {
+      if (!stale_markets_.empty())
+      {
+        PublishMarketData();
+      }
+      continue;
+    }
+    if (!stale_markets_.empty())
+    {
+      commands_since_publish_ += static_cast<std::uint32_t>(count);
+      if (commands_since_publish_ >= kMarketDataBatch)
+      {
+        PublishMarketData();
+      }
+    }
   }
 }
 
@@ -583,7 +676,8 @@ void Engine::Execute(SessionId p_session, Instrument &p_inst, const wire::NewOrd
     reject(wire::Reason::InvalidQuantity);
     return;
   }
-  if (p_inst.index_.Find(p_session, p_order.client_order_id_).has_value())
+  const std::size_t slot = p_inst.index_.FindSlot(p_session, p_order.client_order_id_);
+  if (p_inst.index_.SlotOrderId(slot) != kInvalidOrderId)
   {
     reject(wire::Reason::DuplicateClientOrderId);
     return;
@@ -609,7 +703,7 @@ void Engine::Execute(SessionId p_session, Instrument &p_inst, const wire::NewOrd
 
   const OrderMeta taker{.owner_ = p_session, .client_order_id_ = p_order.client_order_id_};
   const wire::ExchangeOrderId exchange_order_id =
-      Settle(p_inst, result, taker, p_order.qty_, kNoExchangeOrderId);
+      Settle(p_inst, result, taker, p_order.qty_, kNoExchangeOrderId, slot);
 
   if (result.filled_qty_ < p_order.qty_ && result.order_id_ == kInvalidOrderId)
   {
@@ -625,17 +719,18 @@ void Engine::Execute(SessionId p_session, Instrument &p_inst, const wire::NewOrd
 
 void Engine::Execute(SessionId p_session, Instrument &p_inst, const wire::Cancel &p_cancel)
 {
-  const std::optional<OrderId> order_id = p_inst.index_.Find(p_session, p_cancel.client_order_id_);
-  if (!order_id.has_value())
+  const std::size_t slot = p_inst.index_.FindSlot(p_session, p_cancel.client_order_id_);
+  const OrderId order_id = p_inst.index_.SlotOrderId(slot);
+  if (order_id == kInvalidOrderId)
   {
     Emit(p_session, wire::CancelReject{.client_order_id_ = p_cancel.client_order_id_,
                                        .symbol_id_ = p_inst.symbol_id_,
                                        .reason_ = wire::Reason::UnknownOrder});
     return;
   }
-  [[maybe_unused]] const bool cancelled = p_inst.book_.CancelOrder(*order_id);
+  [[maybe_unused]] const bool cancelled = p_inst.book_.CancelOrder(order_id);
   contract_assert(cancelled);
-  p_inst.index_.Erase(p_session, p_cancel.client_order_id_);
+  p_inst.index_.EraseAt(slot);
   Emit(p_session, wire::CancelAck{.client_order_id_ = p_cancel.client_order_id_,
                                   .symbol_id_ = p_inst.symbol_id_});
 }
@@ -656,40 +751,52 @@ void Engine::Execute(SessionId p_session, Instrument &p_inst, const wire::Replac
                                      .leaves_ = p_leaves});
   };
 
-  const std::optional<OrderId> order_id = p_inst.index_.Find(p_session, p_replace.client_order_id_);
-  if (!order_id.has_value())
+  const std::size_t slot = p_inst.index_.FindSlot(p_session, p_replace.client_order_id_);
+  const OrderId order_id = p_inst.index_.SlotOrderId(slot);
+  if (order_id == kInvalidOrderId)
   {
     reject(wire::Reason::UnknownOrder);
     return;
   }
-  const OrderMeta original = p_inst.meta_[*order_id];
+  const OrderMeta original = p_inst.meta_[order_id];
   if (p_replace.new_total_qty_ <= original.cum_qty_)
   {
     reject(wire::Reason::TooLate);
     return;
   }
   const Quantity new_leaves = p_replace.new_total_qty_ - original.cum_qty_;
-  const OrderNode &node = p_inst.book_.Order(*order_id);
+  const OrderNode &node = p_inst.book_.Order(order_id);
 
   if (node.price_ == p_replace.new_price_ && new_leaves < node.quantity_)
   {
-    [[maybe_unused]] const bool reduced = p_inst.book_.ReduceOrder(*order_id, new_leaves);
+    [[maybe_unused]] const bool reduced = p_inst.book_.ReduceOrder(order_id, new_leaves);
     contract_assert(reduced);
     ack(new_leaves);
     return;
   }
 
-  const SubmitResult result =
-      p_inst.book_.ReplaceOrder(*order_id, p_replace.new_price_, new_leaves);
+  const SubmitResult result = p_inst.book_.ReplaceOrder(order_id, p_replace.new_price_, new_leaves);
   if (result.status_ == SubmitStatus::Rejected)
   {
     reject(wire::Reason::BookFull);
     return;
   }
+  // When no maker filled and the order rests, update the existing index entry in place.
+  if (p_inst.book_.Fills().empty() && result.order_id_ != kInvalidOrderId)
+  {
+    OrderMeta &meta = p_inst.meta_[result.order_id_];
+    meta.owner_ = original.owner_;
+    meta.client_order_id_ = original.client_order_id_;
+    meta.cum_qty_ = original.cum_qty_;
+    ++meta.generation_;
+    p_inst.index_.UpdateAt(slot, result.order_id_);
+    ack(result.remaining_);
+    return;
+  }
   // The old slot is gone. Settle inserts the key again if the order rests.
-  p_inst.index_.Erase(p_session, p_replace.client_order_id_);
+  p_inst.index_.EraseAt(slot);
   static_cast<void>(Settle(p_inst, result, original, new_leaves,
-                           ExchangeOrderIdOf(*order_id, original.generation_)));
+                           ExchangeOrderIdOf(order_id, original.generation_)));
   ack(result.remaining_);
 }
 
@@ -697,7 +804,8 @@ void Engine::Execute(SessionId p_session, Instrument &p_inst, const wire::Replac
 // Returns the taker's exchange_order_id: of its new slot, or p_unrested_id.
 wire::ExchangeOrderId Engine::Settle(Instrument &p_inst, const SubmitResult &p_result,
                                      const OrderMeta &p_taker, Quantity p_leaves,
-                                     wire::ExchangeOrderId p_unrested_id)
+                                     wire::ExchangeOrderId p_unrested_id,
+                                     std::optional<std::size_t> p_empty_slot)
 {
   const std::span<const Fill> fills = p_inst.book_.Fills();
 
@@ -717,7 +825,12 @@ wire::ExchangeOrderId Engine::Settle(Instrument &p_inst, const SubmitResult &p_r
     meta.client_order_id_ = p_taker.client_order_id_;
     meta.cum_qty_ = p_taker.cum_qty_ + p_result.filled_qty_;
     ++meta.generation_;
-    p_inst.index_.Insert(p_taker.owner_, p_taker.client_order_id_, p_result.order_id_);
+    const std::size_t insert_slot =
+        fills.empty() && p_empty_slot.has_value()
+            ? *p_empty_slot
+            : p_inst.index_.FindSlot(p_taker.owner_, p_taker.client_order_id_);
+    p_inst.index_.InsertAt(insert_slot, p_taker.owner_, p_taker.client_order_id_,
+                           p_result.order_id_);
     exchange_order_id = ExchangeOrderIdOf(p_result.order_id_, meta.generation_);
   }
 
@@ -754,18 +867,22 @@ void Engine::OnMakerFill(Instrument &p_inst, const Fill &p_fill)
                   .liquidity_ = wire::Liquidity::Maker});
   if (p_fill.maker_removed_)
   {
-    p_inst.index_.Erase(meta.owner_, meta.client_order_id_);
+    p_inst.index_.EraseAt(p_inst.index_.FindSlot(meta.owner_, meta.client_order_id_));
   }
 }
 
-void Engine::Emit(SessionId p_session, const OrderReport &p_report)
+template <typename M> void Engine::Emit(SessionId p_session, const M &p_report)
 {
   if (!reports_enabled_)
   {
     return;
   }
-  const Report report{.session_id_ = p_session, .report_ = p_report};
-  if (outbound_.TryPush(report))
+  const auto write = [p_session, &p_report](Report &p_slot)
+  {
+    p_slot.session_id_ = p_session;
+    p_slot.report_.template emplace<M>(p_report);
+  };
+  if (outbound_.TryPushWith(write))
   {
     return;
   }
@@ -773,7 +890,7 @@ void Engine::Emit(SessionId p_session, const OrderReport &p_report)
   outbound_stalls_.store(outbound_stalls_.load(std::memory_order_relaxed) + 1,
                          std::memory_order_relaxed);
   // The gateway never blocks, so it always drains this queue.
-  while (!outbound_.TryPush(report))
+  while (!outbound_.TryPushWith(write))
   {
   }
 }
