@@ -1,0 +1,1272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interactive system guide</title>
+<style>
+:root{color-scheme:light dark;--paper:var(--background,#fff);--ink:var(--foreground,#1d2938);--dim:var(--muted-foreground,#586778);--line:var(--border,#d2dae2);--pane:var(--card,#fff);--r:var(--radius,12px);--mono:var(--font-mono,ui-monospace,monospace);--teal:light-dark(#00796d,#53dfc3);--blue:light-dark(#365dc5,#91adff);--violet:light-dark(#8942ac,#da9ff6);--gold:light-dark(#a85506,#ffc565);--soft:color-mix(in srgb,var(--ink) 4%,var(--paper));--grid:color-mix(in srgb,var(--ink) 11%,transparent);--rail:color-mix(in srgb,var(--ink) 46%,var(--paper))}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 var(--font-sans,system-ui,sans-serif);color:var(--ink)}
+main{max-width:1000px;margin:0 auto;padding-block:8px;container-type:inline-size}
+button,select{font:inherit;font-size:13px;font-weight:550;color:inherit;cursor:pointer;background:none;border:1px solid transparent;border-radius:7px;min-height:34px;padding:5px 10px;white-space:nowrap}
+button:hover,select:hover{background:var(--soft);border-color:var(--line)}
+button:disabled{opacity:.35;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button svg{vertical-align:-3px;width:16px;height:16px}
+.row,.segment,.transport,.messages,.toolbar,.head,.foot,.sub{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.head,.toolbar,.sub,.foot{justify-content:space-between}
+.head{margin:0 0 12px}
+.head b{font-size:15px;letter-spacing:-.2px}
+.tag,.mono,code{font-family:var(--mono);font-size:12px}
+.tag{color:var(--dim);font-weight:550;letter-spacing:.06em;font-size:11px;text-transform:uppercase}
+.segment{border-radius:9px;background:var(--soft);gap:1px;padding:3px;flex-wrap:nowrap}
+.segment button{color:var(--dim);min-height:31px;padding:4px 10px}
+.segment button[aria-pressed=true]{background:var(--pane);color:var(--ink);box-shadow:0 1px 3px #1018251f;border-color:var(--line)}
+.stage{background:var(--soft);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;margin-top:12px}
+.sub{padding:10px 14px 5px;gap:4px}
+.sub .tag{letter-spacing:.03em}
+.messages{gap:4px}
+.messages button{color:var(--c);font:600 12px var(--mono);min-height:28px;padding:4px 7px}
+.messages button[aria-pressed=true]{border-color:var(--c);background:color-mix(in srgb,var(--c) 9%,transparent)}
+.messages button:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:6px}
+#scene{background-image:radial-gradient(var(--grid) .85px,transparent .95px);background-size:14px 14px}
+#scene.lanes{background:none}
+#scene svg{display:block;width:100%;max-height:550px;overflow:visible}
+svg text{font-family:inherit;fill:var(--ink);user-select:none;font-weight:600}
+svg .small{fill:var(--dim);font-weight:500;font-size:11px}
+#scene{overflow-x:auto}
+#scene svg{max-height:none}
+svg [data-part],svg [data-tick]{cursor:pointer}
+svg [data-part]:hover rect,svg [data-part]:focus-visible rect{stroke:var(--teal);stroke-width:2}
+svg [data-tick]:hover .column{fill:var(--grid)}
+.legend{color:var(--dim);font-size:12px;padding:7px 15px 12px;display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.legend b{color:var(--ink);font-weight:550}
+.transport{gap:5px;margin:12px 0}
+.transport button,.transport select{border:1px solid var(--line);height:36px}
+#play{min-width:85px;background:var(--ink);color:var(--paper);border-color:transparent}
+#play:hover{opacity:.86}
+#prev,#next{padding:5px 8px}
+input[type=range]{accent-color:var(--teal);cursor:pointer;width:100%;margin:0;height:30px}
+.scrub{flex:1;min-width:64px;margin:0 7px}
+#step{min-width:49px;text-align:center;font-variant-numeric:tabular-nums}
+#summary{border-top:1px solid var(--line);padding:13px 0 0}
+#summary h2{margin:3px 0 5px;font-size:19px;line-height:1.25;letter-spacing:-.45px}
+p{margin:0 0 10px}
+#desc{max-width:85ch}
+#context{font:600 11.5px var(--mono);letter-spacing:.04em;text-transform:uppercase}
+#change{background:var(--soft);border-radius:9px;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:14px;padding:11px 15px}
+#change code{display:block;overflow-wrap:anywhere;font-size:12.5px}
+#change .tag{display:block;margin-bottom:3px}
+#change b{font-size:19px;color:var(--dim)}
+#back{display:none;color:var(--teal);padding:3px 6px;min-height:27px}
+details{margin:9px 0 6px}
+summary{cursor:pointer;font-weight:550;font-size:13px;padding:4px 0}
+#detail{font-size:13px;margin:7px 0}
+#refs{display:flex;gap:5px 14px;flex-wrap:wrap}
+a{color:var(--teal);font:12px/1.6 var(--mono);overflow-wrap:anywhere;text-underline-offset:3px}
+.foot{font-size:11.5px;color:var(--dim);padding-top:7px;border-top:1px solid var(--line)}
+@container(max-width:570px){
+.toolbar{gap:6px}.toolbar>.row{width:100%;justify-content:space-between}.toolbar .segment button{padding-inline:7px}.transport button{min-width:28px}.toolbar>.segment:first-child{width:100%}.toolbar>.segment:first-child button{flex:1}
+#scene svg{max-height:none}.sub{padding:9px 9px 3px}.legend{padding:5px 9px 10px;gap:3px;font-size:11px}
+.head{gap:2px}.head b{font-size:14px}.head .tag{font-size:10px}
+.transport{gap:4px}.transport button,.transport select{padding:4px 6px;font-size:12px}
+#prev,#next{padding:4px}#play{min-width:67px}.scrub{margin:0 3px;min-width:36px}
+#step{min-width:41px;font-size:11px}#change{padding:10px;gap:6px}#change code{font-size:11.5px}
+.messages button{padding:3px 5px;font-size:11px}
+}
+@media(prefers-color-scheme:dark){:root{--paper:var(--background,#14181e);--ink:var(--foreground,#edf1f7);--dim:var(--muted-foreground,#adb9c8);--pane:var(--card,#1e252e);--line:var(--border,#38414c)}}
+#intro{margin:10px 0}
+#many[hidden]{display:none}
+@container(max-width:570px){.toolbar>#modes{width:100%}#modes button{flex:1}}
+</style>
+</head>
+<body>
+<main>
+<div class="head"><b id="heading"></b><span class="tag">Guided simulation</span></div>
+<div class="toolbar">
+<div class="segment" aria-label="Guide">
+<button id="map" aria-pressed="true"><svg viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.5" fill="none"><rect x="1" y="2" width="6" height="5" rx="1"/><rect x="11" y="11" width="6" height="5" rx="1"/><path d="M7 4.5H14V11M11 13.5H4V7"/></svg> Flow map</button>
+<button id="lanes" aria-pressed="false"><svg viewBox="0 0 18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 4h6m-2 5h8m-4 5h6"/></svg> Timeline</button>
+</div>
+<div class="segment" aria-label="Runtime mode" id="modes"></div>
+<div class="segment" aria-label="Traffic" id="many"><button id="one">Single</button><button id="multi">Concurrent</button></div>
+</div>
+<p id="intro"></p>
+<section class="stage"  aria-label="Message activity">
+<div class="sub"><div class="messages" id="messages"></div><span class="tag" id="state"></span></div>
+<div id="scene"></div>
+<div class="legend"><span id="hint"></span><span id="counts"></span></div>
+</section>
+<div class="transport">
+<button id="play"></button>
+<button id="prev" title="Previous step" aria-label="Previous step">◀</button><button id="next" title="Next step" aria-label="Next step">▶</button>
+<div class="scrub"><input id="scrub" type="range" min="0" max="10" value="0" aria-label="Simulation step"></div>
+<span class="mono" id="step"></span>
+<select id="speed" aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+</div>
+<section id="summary">
+<div class="row"><span id="context"></span><button id="back">↩ Back to message</button></div>
+<h2 id="title"></h2><p id="desc"></p>
+<div id="change"></div>
+<details id="more"><summary>Module notes &amp; source</summary><p id="detail"></p><div id="refs"></div></details>
+</section>
+<div class="foot"><span>Illustrative data and timing · Offline simulation</span><span class="mono" id="revision"></span></div>
+</main>
+<script id="model" type="application/json">
+{
+ "title": "MEX · Follow a crossing order",
+ "revision": "Source 150209c",
+ "sourceRoot": "https://github.com/breakbadsp/modern_exchng_cpp/blob/150209c606aa4e1e6da72b9f8ecbef951d7bb4aa/",
+ "parts": {
+  "send": {
+   "at": [
+    1,
+    0
+   ],
+   "name": "Clients",
+   "owner": "Alice + Bob TCP",
+   "why": "Each session sends orders over its own connection and numbers its requests.",
+   "input": "Trader intent",
+   "output": "Binary frame",
+   "notes": "Request numbers let the engine refuse to run a request twice. After a reconnect, a client resends with the same number.",
+   "refs": [
+    "src/protocol.hpp:136",
+    "src/protocol.hpp:155"
+   ]
+  },
+  "rx": {
+   "at": [
+    2,
+    0
+   ],
+   "name": "Read & route",
+   "owner": "mex-gateway",
+   "why": "One thread owns every trading socket. It reassembles frames, checks them and picks an engine by symbol.",
+   "input": "TCP bytes",
+   "output": "Command",
+   "notes": "io_uring only. The first frame must be a Logon. Unknown symbol, zero quantity or a price out of band is rejected here and never reaches an engine. A full command ring gives a SystemBusy reject.",
+   "refs": [
+    "src/gateway.cpp:464",
+    "src/gateway.cpp:545",
+    "src/order_check.hpp:21"
+   ]
+  },
+  "in": {
+   "at": [
+    3,
+    0
+   ],
+   "name": "Command ring",
+   "owner": "SPSC queue",
+   "why": "A bounded ring hands commands to the matching side without a lock. Each engine has its own.",
+   "input": "Command",
+   "output": "Command, FIFO",
+   "notes": "The gateway is the only producer. The consumer is the engine thread, or mex-bridge in a cluster. A release store on the tail publishes the slot.",
+   "refs": [
+    "src/spsc_queue.hpp:23",
+    "src/spsc_queue.hpp:32",
+    "src/spsc_queue.hpp:72"
+   ]
+  },
+  "bridge": {
+   "at": [
+    3,
+    1
+   ],
+   "name": "Bridge",
+   "owner": "mex-bridge",
+   "why": "It turns queued commands into one replicated operation.",
+   "input": "Command rings",
+   "output": "Batch",
+   "notes": "One request is in progress at a time, so later commands wait in the rings. It takes one command from each ring in turn. An evicted session abandons the batch.",
+   "refs": [
+    "src/replication.cpp:185",
+    "src/replicated_exchange.cpp:127"
+   ]
+  },
+  "log": {
+   "at": [
+    2,
+    1
+   ],
+   "name": "libvsr log",
+   "owner": "Cluster",
+   "why": "The replicas agree on one order of operations and make it durable before anyone applies it.",
+   "input": "Batch",
+   "output": "Committed operation",
+   "notes": "This is the durable record. The books are rebuilt from it and from checkpoints. A minority of replicas may fail.",
+   "refs": [
+    "docs/replication.md:1",
+    "src/replicated_exchange.cpp:127"
+   ]
+  },
+  "engine": {
+   "at": [
+    1,
+    1
+   ],
+   "name": "Matching engine",
+   "owner": "mex-engine-N",
+   "why": "One thread owns its books, so matching needs no lock.",
+   "input": "Command",
+   "output": "Book changes + reports",
+   "notes": "Apply first drops a repeated request number. In a cluster, mex-replica calls ExchangeStateMachine, which checks each order again and calls Apply for every engine on that one thread. Different standalone engines run in parallel.",
+   "refs": [
+    "src/engine.cpp:447",
+    "src/engine.cpp:467",
+    "src/engine.cpp:622",
+    "src/replication.cpp:185"
+   ]
+  },
+  "book": {
+   "at": [
+    0,
+    1
+   ],
+   "name": "Book",
+   "owner": "Engine-owned",
+   "why": "Price-time matching over a fixed order pool and sorted price levels.",
+   "input": "Side, price, quantity",
+   "output": "Fills + resting order",
+   "notes": "A fill takes the maker's price. A remainder rests only for a limit order. A full pool or ladder rejects instead of growing.",
+   "refs": [
+    "src/book.cpp:275",
+    "src/book.cpp:543",
+    "src/book.cpp:142"
+   ]
+  },
+  "state": {
+   "at": [
+    0,
+    0
+   ],
+   "name": "Order state",
+   "owner": "Engine-owned",
+   "why": "It maps a session and client order id to a resting order, and remembers owner and filled quantity.",
+   "input": "Fills, new slot",
+   "output": "Index + metadata",
+   "notes": "Makers are reported before the taker claims a slot, because the new order can reuse a slot that matching freed. A filled maker leaves the index.",
+   "refs": [
+    "src/engine.cpp:805",
+    "src/engine.cpp:853"
+   ]
+  },
+  "out": {
+   "at": [
+    1,
+    2
+   ],
+   "name": "Report ring",
+   "owner": "SPSC queue",
+   "why": "It carries reports back to the gateway, one ring per engine.",
+   "input": "Report",
+   "output": "Report, FIFO",
+   "notes": "If the ring is full the engine spins until the gateway makes room. That stalls matching for every symbol on the engine.",
+   "refs": [
+    "src/engine.cpp:874",
+    "src/spsc_queue.hpp:23"
+   ]
+  },
+  "tx": {
+   "at": [
+    2,
+    2
+   ],
+   "name": "Drain & write",
+   "owner": "mex-gateway",
+   "why": "The gateway finds the session for each report, numbers it and writes it.",
+   "input": "Report",
+   "output": "Sequenced frames",
+   "notes": "Each session has its own sequence. A session with no connection loses the report (counted). A client whose send buffer stays full is disconnected.",
+   "refs": [
+    "src/gateway.cpp:438",
+    "src/gateway.cpp:576",
+    "src/gateway.cpp:603",
+    "src/gateway.cpp:715"
+   ]
+  },
+  "alice": {
+   "at": [
+    3,
+    2
+   ],
+   "name": "Alice",
+   "owner": "TCP session",
+   "why": "The taker learns what traded and what is still resting.",
+   "input": "Frames",
+   "output": "Order status",
+   "notes": "In this example Alice is the incoming buyer.",
+   "refs": [
+    "src/protocol.hpp:235",
+    "src/protocol.hpp:206"
+   ]
+  },
+  "bob": {
+   "at": [
+    3,
+    3
+   ],
+   "name": "Bob",
+   "owner": "TCP session",
+   "why": "The maker learns about a fill it did not ask for just now.",
+   "input": "Frames",
+   "output": "Order status",
+   "notes": "Maker and taker can be connected to different replicas.",
+   "refs": [
+    "src/protocol.hpp:235",
+    "src/protocol.hpp:267"
+   ]
+  },
+  "mbox": {
+   "at": [
+    0,
+    2
+   ],
+   "name": "Depth mailbox",
+   "owner": "3 slots, atomic",
+   "why": "The engine hands the latest top 20 levels to another thread without blocking.",
+   "input": "Book levels",
+   "output": "Latest depth",
+   "notes": "Optional: needs --market-data-port. Older views are overwritten, so this is current state and not an event log.",
+   "refs": [
+    "src/engine.cpp:600",
+    "src/market_data.cpp:170",
+    "src/market_data.cpp:182"
+   ]
+  },
+  "pub": {
+   "at": [
+    0,
+    3
+   ],
+   "name": "Publisher",
+   "owner": "Market data thread",
+   "why": "It compares each new view with the last one and sends only the changes.",
+   "input": "Depth view",
+   "output": "JSON line",
+   "notes": "Runs every 20 ms. Up to 32 TCP subscribers. A slow one is dropped. A new one gets a snapshot, then updates.",
+   "refs": [
+    "src/market_data.cpp:245",
+    "src/market_data.cpp:262",
+    "src/market_data.cpp:32"
+   ]
+  },
+  "view": {
+   "at": [
+    1,
+    3
+   ],
+   "name": "Web book",
+   "owner": "client.py + browser",
+   "why": "It shows the visible depth and recovers from a lost feed.",
+   "input": "JSON line",
+   "output": "Updated rows",
+   "notes": "client.py checks the sequence, rebuilds the books and sends complete books to the browser over Server-Sent Events. A gap means reconnect.",
+   "refs": [
+    "tools/market_data/client.py:92",
+    "tools/market_data/client.py:230",
+    "tools/market_data/book.js:72"
+   ]
+  }
+ },
+ "scenarios": {
+  "local": {
+   "label": "Standalone",
+   "intro": "Alice buys into Bob's resting sell. Follow the order to the book, the reports back to both traders and the depth out to a web book.",
+   "owners": {},
+   "steps": {
+    "a_send": {
+     "parts": [
+      "send"
+     ],
+     "via": [],
+     "title": "Alice sends a buy",
+     "text": "Bob already rests a sell of 5 at 100. Alice sends a limit buy of 8 at 101 on symbol 1.",
+     "before": "Buy 8 @ 101",
+     "after": "NewOrder frame: request 1, client id 42"
+    },
+    "a_read": {
+     "parts": [
+      "rx"
+     ],
+     "via": [
+      [
+       "send",
+       "rx"
+      ]
+     ],
+     "title": "Check and route",
+     "text": "The gateway checks the session, symbol, quantity and price band. It takes symbol 1 to Engine 0 and assigns the next op number.",
+     "before": "NewOrder frame",
+     "after": "Command {op 2, Alice, symbol slot 0}"
+    },
+    "a_queue": {
+     "parts": [
+      "in"
+     ],
+     "via": [
+      [
+       "rx",
+       "in"
+      ]
+     ],
+     "title": "Publish the command",
+     "text": "The gateway builds the command in the next ring slot and moves the tail.",
+     "before": "Command",
+     "after": "Command visible to the consumer"
+    },
+    "b_send": {
+     "parts": [
+      "send"
+     ],
+     "via": [],
+     "title": "Bob tries to cancel",
+     "text": "Bob sends a cancel for the resting sell (client id 7). Alice's buy is already ahead of it.",
+     "before": "Cancel id 7",
+     "after": "Cancel frame: request 2"
+    },
+    "b_read": {
+     "parts": [
+      "rx"
+     ],
+     "via": [
+      [
+       "send",
+       "rx"
+      ]
+     ],
+     "title": "Check and route the cancel",
+     "text": "A cancel needs no price or quantity check. The gateway cannot know whether the order is still resting.",
+     "before": "Cancel frame",
+     "after": "Command {op 3, Bob}"
+    },
+    "b_wait": {
+     "parts": [
+      "in"
+     ],
+     "via": [
+      [
+       "rx",
+       "in"
+      ]
+     ],
+     "title": "The cancel waits its turn",
+     "text": "One ring per engine keeps FIFO order. The cancel cannot overtake Alice's buy.",
+     "before": "Command op 3",
+     "after": "Queued behind op 2"
+    },
+    "a_match": {
+     "parts": [
+      "book"
+     ],
+     "via": [
+      [
+       "engine",
+       "book"
+      ]
+     ],
+     "title": "Match, then rest",
+     "text": "The buy crosses. It takes all 5 at Bob's price of 100. The remaining 3 rest at 101.",
+     "before": "Asks 100 × 5",
+     "after": "Fill 5 @ 100; bids 101 × 3"
+    },
+    "a_settle": {
+     "parts": [
+      "state"
+     ],
+     "via": [
+      [
+       "engine",
+       "state"
+      ]
+     ],
+     "title": "Settle order state",
+     "text": "Bob's maker report is made first and the filled order leaves the index. Then Alice's resting remainder gets its slot and index entry, followed by Alice's taker fill and Ack.",
+     "before": "Index: Bob/7",
+     "after": "Index: Alice/42, filled 5"
+    },
+    "b_look": {
+     "parts": [
+      "state"
+     ],
+     "via": [
+      [
+       "engine",
+       "state"
+      ]
+     ],
+     "title": "The order is gone",
+     "text": "The engine looks up Bob and client id 7. The order filled and left the index.",
+     "before": "Cancel Bob/7",
+     "after": "Not found"
+    },
+    "b_rep": {
+     "parts": [
+      "out"
+     ],
+     "via": [
+      [
+       "engine",
+       "out"
+      ]
+     ],
+     "title": "Publish CancelReject",
+     "text": "The book does not change. A market view may be taken, but it equals the last one, so nothing is sent.",
+     "before": "Not found",
+     "after": "CancelReject: UnknownOrder"
+    },
+    "b_drain": {
+     "parts": [
+      "tx"
+     ],
+     "via": [
+      [
+       "out",
+       "tx"
+      ]
+     ],
+     "title": "Number Bob's reject",
+     "text": "The gateway takes the next sequence for Bob's session.",
+     "before": "CancelReject",
+     "after": "Sequenced frame"
+    },
+    "b_got": {
+     "parts": [
+      "bob"
+     ],
+     "via": [
+      [
+       "tx",
+       "bob"
+      ]
+     ],
+     "title": "Bob learns it was too late",
+     "text": "Bob has already been sent the maker fill, so the reject matches what Bob saw.",
+     "before": "Frame",
+     "after": "Fill, then CancelReject"
+    },
+    "a_fan": {
+     "parts": [
+      "out",
+      "mbox"
+     ],
+     "via": [
+      [
+       "engine",
+       "out"
+      ],
+      [
+       "book",
+       "mbox"
+      ]
+     ],
+     "title": "Reports out, depth aside",
+     "text": "The engine pushed Bob's fill, Alice's fill and Alice's Ack while it settled. It copies the changed depth once its queue is empty, or after 64 commands, so with a cancel already queued the copy can come after that cancel.",
+     "before": "Changed state",
+     "after": "3 reports + latest depth"
+    },
+    "a_drain": {
+     "parts": [
+      "tx",
+      "pub"
+     ],
+     "via": [
+      [
+       "out",
+       "tx"
+      ],
+      [
+       "mbox",
+       "pub"
+      ]
+     ],
+     "title": "Two independent readers",
+     "text": "The gateway numbers and encodes reports. On its 20 ms tick the publisher diffs the depth. Neither waits for the other, so either can finish first.",
+     "before": "Reports; depth",
+     "after": "Frames; update seq 2"
+    },
+    "a_got": {
+     "parts": [
+      "alice",
+      "bob",
+      "view"
+     ],
+     "via": [
+      [
+       "tx",
+       "alice"
+      ],
+      [
+       "tx",
+       "bob"
+      ],
+      [
+       "pub",
+       "view"
+      ]
+     ],
+     "title": "Three observers update",
+     "text": "Alice gets a taker fill (leaves 3) and an Ack. Bob gets a maker fill (leaves 0). The web book drops ask 100 and shows bid 101 × 3.",
+     "before": "Frames + JSON line",
+     "after": "bids [[\"101\",\"3\"]], asks [[\"100\",\"0\"]]"
+    },
+    "a_pop": {
+     "parts": [
+      "engine"
+     ],
+     "via": [
+      [
+       "in",
+       "engine"
+      ]
+     ],
+     "title": "Engine 0 takes the command",
+     "text": "The engine consumes the slot in place. Request 1 is newer than Alice's last, so it runs.",
+     "before": "Command",
+     "after": "NewOrder for Book 0"
+    },
+    "b_pop": {
+     "parts": [
+      "engine"
+     ],
+     "via": [
+      [
+       "in",
+       "engine"
+      ]
+     ],
+     "title": "Engine takes the cancel",
+     "text": "It runs only after op 2 is completely settled.",
+     "before": "Command op 3",
+     "after": "Cancel for Book 0"
+    }
+   },
+   "messages": [
+    {
+     "id": "Alice buy",
+     "schedule": [
+      "a_send",
+      "a_read",
+      "a_queue",
+      "a_pop",
+      "a_match",
+      "a_settle",
+      "a_fan",
+      "a_drain",
+      "a_got"
+     ]
+    },
+    {
+     "id": "Bob cancel",
+     "schedule": [
+      null,
+      "b_send",
+      "b_read",
+      "b_wait",
+      "b_wait",
+      "b_wait",
+      "b_pop",
+      "b_look",
+      "b_rep",
+      "b_drain",
+      "b_got"
+     ]
+    }
+   ]
+  },
+  "cluster": {
+   "label": "Replicated",
+   "intro": "The same order in a cluster: it is committed to the replicated log before any replica matches it.",
+   "owners": {
+    "engine": "mex-replica",
+    "in": "SPSC queue"
+   },
+   "steps": {
+    "a_send": {
+     "parts": [
+      "send"
+     ],
+     "via": [],
+     "title": "Alice sends a buy",
+     "text": "Bob already rests a sell of 5 at 100. Alice sends a limit buy of 8 at 101 on symbol 1.",
+     "before": "Buy 8 @ 101",
+     "after": "NewOrder frame: request 1, client id 42"
+    },
+    "a_read": {
+     "parts": [
+      "rx"
+     ],
+     "via": [
+      [
+       "send",
+       "rx"
+      ]
+     ],
+     "title": "Check and route",
+     "text": "The gateway checks the session, symbol, quantity and price band. It takes symbol 1 to Engine 0 and assigns the next op number.",
+     "before": "NewOrder frame",
+     "after": "Command {op 2, Alice, symbol slot 0}"
+    },
+    "a_queue": {
+     "parts": [
+      "in"
+     ],
+     "via": [
+      [
+       "rx",
+       "in"
+      ]
+     ],
+     "title": "Publish the command",
+     "text": "The gateway builds the command in the next ring slot and moves the tail.",
+     "before": "Command",
+     "after": "Command visible to the consumer"
+    },
+    "b_send": {
+     "parts": [
+      "send"
+     ],
+     "via": [],
+     "title": "Bob tries to cancel",
+     "text": "Bob sends a cancel for the resting sell (client id 7). Alice's buy is already ahead of it.",
+     "before": "Cancel id 7",
+     "after": "Cancel frame: request 2"
+    },
+    "b_read": {
+     "parts": [
+      "rx"
+     ],
+     "via": [
+      [
+       "send",
+       "rx"
+      ]
+     ],
+     "title": "Check and route the cancel",
+     "text": "A cancel needs no price or quantity check. The gateway cannot know whether the order is still resting.",
+     "before": "Cancel frame",
+     "after": "Command {op 3, Bob}"
+    },
+    "b_wait": {
+     "parts": [
+      "in"
+     ],
+     "via": [
+      [
+       "rx",
+       "in"
+      ]
+     ],
+     "title": "The cancel waits its turn",
+     "text": "One ring per engine keeps FIFO order. The cancel cannot overtake Alice's buy.",
+     "before": "Command op 3",
+     "after": "Queued behind op 2"
+    },
+    "a_match": {
+     "parts": [
+      "book"
+     ],
+     "via": [
+      [
+       "engine",
+       "book"
+      ]
+     ],
+     "title": "Match, then rest",
+     "text": "The buy crosses. It takes all 5 at Bob's price of 100. The remaining 3 rest at 101.",
+     "before": "Asks 100 × 5",
+     "after": "Fill 5 @ 100; bids 101 × 3"
+    },
+    "a_settle": {
+     "parts": [
+      "state"
+     ],
+     "via": [
+      [
+       "engine",
+       "state"
+      ]
+     ],
+     "title": "Settle order state",
+     "text": "Bob's maker report is made first and the filled order leaves the index. Then Alice's resting remainder gets its slot and index entry, followed by Alice's taker fill and Ack.",
+     "before": "Index: Bob/7",
+     "after": "Index: Alice/42, filled 5"
+    },
+    "b_look": {
+     "parts": [
+      "state"
+     ],
+     "via": [
+      [
+       "engine",
+       "state"
+      ]
+     ],
+     "title": "The order is gone",
+     "text": "The engine looks up Bob and client id 7. The order filled and left the index.",
+     "before": "Cancel Bob/7",
+     "after": "Not found"
+    },
+    "b_rep": {
+     "parts": [
+      "out"
+     ],
+     "via": [
+      [
+       "engine",
+       "out"
+      ]
+     ],
+     "title": "Publish CancelReject",
+     "text": "The book does not change. A market view may be taken, but it equals the last one, so nothing is sent.",
+     "before": "Not found",
+     "after": "CancelReject: UnknownOrder"
+    },
+    "b_drain": {
+     "parts": [
+      "tx"
+     ],
+     "via": [
+      [
+       "out",
+       "tx"
+      ]
+     ],
+     "title": "Number Bob's reject",
+     "text": "The gateway takes the next sequence for Bob's session.",
+     "before": "CancelReject",
+     "after": "Sequenced frame"
+    },
+    "b_got": {
+     "parts": [
+      "bob"
+     ],
+     "via": [
+      [
+       "tx",
+       "bob"
+      ]
+     ],
+     "title": "Bob learns it was too late",
+     "text": "Bob has already been sent the maker fill, so the reject matches what Bob saw.",
+     "before": "Frame",
+     "after": "Fill, then CancelReject"
+    },
+    "a_fan": {
+     "parts": [
+      "out",
+      "mbox"
+     ],
+     "via": [
+      [
+       "engine",
+       "out"
+      ],
+      [
+       "book",
+       "mbox"
+      ]
+     ],
+     "title": "Reports out, depth aside",
+     "text": "The engine pushed Bob's fill, Alice's fill and Alice's Ack while it settled. It copies the changed depth once its queue is empty, or after 64 commands, so with a cancel already queued the copy can come after that cancel.",
+     "before": "Changed state",
+     "after": "3 reports + latest depth"
+    },
+    "a_drain": {
+     "parts": [
+      "tx",
+      "pub"
+     ],
+     "via": [
+      [
+       "out",
+       "tx"
+      ],
+      [
+       "mbox",
+       "pub"
+      ]
+     ],
+     "title": "Two independent readers",
+     "text": "The gateway numbers and encodes reports. On its 20 ms tick the publisher diffs the depth. Neither waits for the other, so either can finish first.",
+     "before": "Reports; depth",
+     "after": "Frames; update seq 2"
+    },
+    "a_got": {
+     "parts": [
+      "alice",
+      "bob",
+      "view"
+     ],
+     "via": [
+      [
+       "tx",
+       "alice"
+      ],
+      [
+       "tx",
+       "bob"
+      ],
+      [
+       "pub",
+       "view"
+      ]
+     ],
+     "title": "Three observers update",
+     "text": "Alice gets a taker fill (leaves 3) and an Ack. Bob gets a maker fill (leaves 0). The web book drops ask 100 and shows bid 101 × 3.",
+     "before": "Frames + JSON line",
+     "after": "bids [[\"101\",\"3\"]], asks [[\"100\",\"0\"]]"
+    },
+    "a_batch": {
+     "parts": [
+      "bridge"
+     ],
+     "via": [
+      [
+       "in",
+       "bridge"
+      ]
+     ],
+     "title": "Pack a batch",
+     "text": "mex-bridge consumes queued commands into one operation and submits it to the primary.",
+     "before": "Command",
+     "after": "Batch of 1"
+    },
+    "a_commit": {
+     "parts": [
+      "log"
+     ],
+     "via": [
+      [
+       "bridge",
+       "log"
+      ]
+     ],
+     "title": "Commit on a majority",
+     "text": "The operation is stored on a majority before it commits. Nothing has matched yet.",
+     "before": "Batch",
+     "after": "Committed operation n"
+    },
+    "a_pop": {
+     "parts": [
+      "engine"
+     ],
+     "via": [
+      [
+       "log",
+       "engine"
+      ]
+     ],
+     "title": "Every replica applies it",
+     "text": "mex-replica decodes the batch, checks each order again and calls Apply. All replicas compute the same books. Each sends reports only to its own sessions.",
+     "before": "Operation n",
+     "after": "NewOrder for Book 0"
+    },
+    "b_batch": {
+     "parts": [
+      "bridge"
+     ],
+     "via": [
+      [
+       "in",
+       "bridge"
+      ]
+     ],
+     "title": "Pack the next batch",
+     "text": "The bridge gets the reply for the first batch, then takes the cancel.",
+     "before": "Command",
+     "after": "Batch of 1"
+    },
+    "b_commit": {
+     "parts": [
+      "log"
+     ],
+     "via": [
+      [
+       "bridge",
+       "log"
+      ]
+     ],
+     "title": "Commit the cancel",
+     "text": "The cancel gets the next position in the log.",
+     "before": "Batch",
+     "after": "Committed operation n+1"
+    },
+    "b_pop": {
+     "parts": [
+      "engine"
+     ],
+     "via": [
+      [
+       "log",
+       "engine"
+      ]
+     ],
+     "title": "Apply the cancel",
+     "text": "It runs after operation n on every replica.",
+     "before": "Operation n+1",
+     "after": "Cancel for Book 0"
+    }
+   },
+   "messages": [
+    {
+     "id": "Alice buy",
+     "schedule": [
+      "a_send",
+      "a_read",
+      "a_queue",
+      "a_batch",
+      "a_commit",
+      "a_pop",
+      "a_match",
+      "a_settle",
+      "a_fan",
+      "a_drain",
+      "a_got"
+     ]
+    },
+    {
+     "id": "Bob cancel",
+     "schedule": [
+      null,
+      "b_send",
+      "b_read",
+      "b_wait",
+      "b_wait",
+      "b_wait",
+      "b_wait",
+      "b_batch",
+      "b_commit",
+      "b_pop",
+      "b_look",
+      "b_rep",
+      "b_drain",
+      "b_got"
+     ]
+    }
+   ]
+  }
+ }
+}
+</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const model = JSON.parse($('model').textContent);
+const {parts, scenarios} = model;
+let mode = Object.keys(scenarios)[0];
+let {steps, messages} = scenarios[mode];
+const owners = Object.fromEntries(Object.entries(parts).map(([k,p])=>[k,p.owner]));
+const used = () => new Set(Object.values(steps).flatMap(s=>s.parts));
+const keys = Object.keys(parts);
+const colors = ['var(--teal)', 'var(--blue)', 'var(--violet)'];
+const escapeText = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const edges = new Map();
+for (const scenario of Object.values(scenarios)) {
+  for (const [name, step] of Object.entries(scenario.steps)) {
+    if (!step.parts.length || step.parts.some(id => !Object.hasOwn(parts,id))) throw Error('Unknown part in '+name);
+    for (const [from,to] of step.via) {
+      if (!Object.hasOwn(parts,from) || !step.parts.includes(to)) throw Error('Invalid edge in '+name);
+      edges.set(JSON.stringify([from,to]),[from,to]);
+    }
+  }
+  if (!scenario.messages.length || scenario.messages.length>colors.length) throw Error('Use one to three messages');
+  for (const {id,schedule} of scenario.messages) {
+    const first = schedule.findIndex(s => s!==null);
+    if (first<0 || schedule.slice(first).some(s => !Object.hasOwn(scenario.steps,s))) throw Error('Invalid schedule for '+id);
+  }
+  if (scenario.messages[0].schedule[0]===null) throw Error('Start the first message at step one');
+}
+const endOf = i => messages[i].schedule.length-1;
+const startOf = i => messages[i].schedule.findIndex(s => s!==null);
+let tick=0, selected=0, count=1, view='map', inspect=null, timer=null;
+const indices = () => messages.slice(0,count).map((_,i)=>i);
+const end = () => Math.max(...indices().map(endOf));
+const eventAt = (i,t=tick) => steps[messages[i].schedule[t]];
+const present = (key,t=tick) => indices().filter(i=>eventAt(i,t)?.parts.includes(key));
+const rect = (x,y,w,h,fill,r=4) => '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+fill+'"/>';
+const text = (x,y,v,cls='') => '<text x="'+x+'" y="'+y+'" text-anchor="middle" font-size="13" class="'+cls+'">'+escapeText(v)+'</text>';
+const partGroup = (key,svg) => '<g tabindex="0" role="button" data-part="'+keys.indexOf(key)+'"><title>Inspect '+escapeText(parts[key].name)+'</title>'+svg+'</g>';
+function scene(w,h,content) {
+  $('scene').className=view;
+  $('scene').innerHTML='<svg viewBox="0 0 '+w+' '+h+'" style="min-width:'+Math.round(w*.84)+'px">'+content+'</svg>';
+}
+function map(animate) {
+  const cols=1+Math.max(...keys.map(k=>parts[k].at[0]));
+  const rows=1+Math.max(...keys.map(k=>parts[k].at[1]));
+  const center=k=>[85+parts[k].at[0]*170,52+parts[k].at[1]*104];
+  let svg='<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path fill="var(--rail)" d="M0 0L6 3L0 6Z"/></marker></defs>';
+  for (const [from,to] of edges.values()) {
+    const [x,y]=center(from),[u,v]=center(to),dx=u-x,dy=v-y;
+    const cut=1/Math.max(Math.abs(dx)/63,Math.abs(dy)/29);
+    if (!Number.isFinite(cut)) throw Error('Overlapping endpoints '+from+' and '+to);
+    const d='M'+(x+dx*cut)+' '+(y+dy*cut)+' L'+(u-dx*cut)+' '+(v-dy*cut);
+    const inMode=Object.values(steps).some(s=>s.via.some(([a,b])=>a===from&&b===to));
+    svg+='<path stroke="var(--rail)" stroke-width="1.6" marker-end="url(#arrow)" opacity="'+(inMode?1:.18)+'" d="'+d+'"/>';
+    if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) continue;
+    for (const i of indices()) {
+      const e=eventAt(i);
+      if (!e || e===eventAt(i,tick-1) || !e.via.some(([a,b])=>a===from&&b===to)) continue;
+      const duration=Math.min(.7,2/Number($('speed').value));
+      svg+='<circle r="5" fill="'+colors[i]+'"><animateMotion dur="'+duration+'s" path="'+d+'"/><set attributeName="visibility" to="hidden" begin="'+duration+'s"/></circle>';
+    }
+  }
+  for (const key of keys) {
+    const [x,y]=center(key), part=parts[key], here=present(key);
+    const color=inspect===key?'var(--ink)':colors[here.includes(selected)?selected:here[0]]||'var(--rail)';
+    let node='<g stroke="'+color+'" stroke-width="'+(here.length||inspect===key?2:1)+'">'+rect(x-62,y-28,124,56,'var(--pane)',8)+'</g>';
+    node+=text(x,y-2,part.name)+text(x,y+15,part.owner,'small');
+    here.forEach((i,n)=>{
+      const cx=x+52-22*n;
+      node+=rect(cx-10,y-38,20,20,colors[i],10)+'<g style="--ink:var(--paper)">'+text(cx,y-23,i+1)+'</g>';
+    });
+    svg+=partGroup(key,used().has(key)?node:'<g opacity=".3">'+node+'</g>');
+  }
+  scene(cols*170,rows*104,svg);
+}
+function timeline() {
+  const width=140+34*(end()+1),height=36+34*keys.length;
+  let svg='';
+  keys.forEach((key,r)=>{
+    const y=34+r*34;
+    svg+=partGroup(key,rect(4,y,126,30,key===inspect?'var(--grid)':'var(--pane)')+text(67,y+20,parts[key].name));
+  });
+  for (let t=0;t<=end();t++) {
+    const x=136+34*t;
+    svg+='<g data-tick="'+t+'"><g class="column">'+rect(x,2,32,height-4,t===tick?'var(--grid)':'transparent')+'</g>'+text(x+16,23,t+1);
+    keys.forEach((key,r)=>{
+      const here=present(key,t);
+      here.forEach((i,n)=>{
+        const y=34+r*34, w=30/here.length;
+        svg+='<g data-id="'+i+'" opacity="'+(t>tick?.42:1)+'">'+rect(x+1+n*w,y,w-1,30,colors[i],3)+
+          '<text x="'+(x+1+(n+.5)*w)+'" y="'+(y+19)+'" text-anchor="middle" style="fill:var(--paper);font-size:11px">'+(i+1)+'</text></g>';
+      });
+    });
+    svg+='</g>';
+  }
+  scene(width,height,svg);
+}
+function describe() {
+  const e=eventAt(selected), p=parts[inspect];
+  $('back').style.display=inspect?'inline-block':'none';
+  const idle=!e && !inspect;
+  $('change').style.display=idle?'none':'';
+  $('more').hidden=idle;
+  if (idle) {
+    $('context').textContent='Idle';
+    $('title').textContent='No active messages';
+    $('desc').textContent='The next message has yet to arrive.';
+    return;
+  }
+  const ids=inspect?[inspect]:e.parts;
+  $('context').textContent=inspect?p.owner:messages[selected].id+' / '+ids.map(k=>parts[k].name).join(' + ');
+  $('title').textContent=p?p.name:e.title;
+  $('desc').textContent=p?p.why+(used().has(inspect)?'':' Not used in this mode.'):e.text;
+  const field=(label,value)=>'<div><span class="tag">'+label+'</span><code>'+escapeText(value)+'</code></div>';
+  $('change').innerHTML=field('Input',p?p.input:e.before)+'<b>→</b>'+field('Output',p?p.output:e.after);
+  $('detail').textContent=ids.map(k=>parts[k].notes).join(' ');
+  $('refs').replaceChildren();
+  for (const ref of new Set(ids.flatMap(k=>parts[k].refs))) {
+    const link=model.sourceRoot.startsWith('https://');
+    const el=document.createElement(link?'a':'code');
+    el.textContent=ref;
+    if (link) {
+      el.href=model.sourceRoot+ref.replace(/:(\d+)$/,'#L$1');
+      el.target='_blank'; el.rel='noopener noreferrer';
+    }
+    $('refs').append(el);
+  }
+}
+function draw(animate=false) {
+  if (!eventAt(selected)) selected=indices().find(i=>eventAt(i)) ?? 0;
+  const current=eventAt(selected);
+  for (const key of ['map','lanes','one','multi']) {
+    $(key).setAttribute('aria-pressed',String(key===view || key===(count===1?'one':'multi')));
+  }
+  $('messages').innerHTML=indices().map(i=>'<button data-id="'+i+'" style="--c:'+colors[i]+'" aria-pressed="'+(!!current && i===selected)+'">'+(i+1)+' · '+escapeText(messages[i].id)+'</button>').join('');
+  $('state').textContent=inspect?'Inspecting':current?.title ?? 'Idle';
+  $('step').textContent=(tick+1)+' / '+(end()+1);
+  $('scrub').max=end(); $('scrub').value=tick;
+  $('prev').disabled=!tick; $('next').disabled=tick===end();
+  $('hint').textContent=view==='map'?'Select a component to inspect it.':'Select a step. Faint cells show future steps.';
+  $('counts').textContent=indices().filter(i=>eventAt(i)).length+' active';
+  if (view==='map') map(animate); else timeline();
+  const canvas=$('scene');
+  const target=view==='map'?canvas.querySelector('[data-part="'+keys.indexOf(inspect||current?.parts[0])+'"]'):canvas.querySelector('[data-tick="'+tick+'"]');
+  if (target) {
+    const bounds=target.getBoundingClientRect(), box=canvas.getBoundingClientRect();
+    if(bounds.right>box.right || bounds.left<box.left) canvas.scrollLeft+=bounds.left-box.left+(bounds.width-box.width)/2;
+  }
+  describe();
+  $('play').textContent=timer?'Ⅱ Pause':tick===end()?'↻ Replay':'▶ Play';
+}
+function stop() {
+  clearTimeout(timer);
+  timer=null;
+}
+function go(t,i=selected) {
+  stop();
+  inspect=null;
+  tick=Math.max(0,Math.min(t,end()));
+  selected=i;
+  draw(true);
+}
+function play() {
+  stop();
+  inspect=null;
+  if (tick<end()) timer=setTimeout(()=>{tick++;play()},3200/Number($('speed').value));
+  draw(true);
+}
+$('play').onclick=()=>{
+  if (timer) {stop();draw();return}
+  if (tick===end()) {tick=0;selected=0}
+  play();
+};
+$('speed').onchange=()=>{if(timer)play()};
+$('prev').onclick=()=>go(tick-1);
+$('next').onclick=()=>go(tick+1);
+$('scrub').oninput=e=>go(+e.target.value);
+$('one').onclick=()=>{
+  const local=tick-startOf(selected);
+  count=1; go(local,0);
+};
+$('multi').onclick=()=>{count=messages.length;go(tick)};
+for (const key of ['map','lanes']) $(key).onclick=()=>{view=key;draw()};
+$('messages').onclick=e=>{
+  const b=e.target.closest('[data-id]');
+  if (!b) return;
+  const i=+b.dataset.id;
+  go(Math.max(startOf(i),Math.min(endOf(i),tick)),i);
+};
+$('back').onclick=()=>{inspect=null;draw()};
+$('scene').onclick=e=>{
+  const part=e.target.closest('[data-part]'), col=e.target.closest('[data-tick]');
+  if (part) {stop();inspect=keys[+part.dataset.part];draw()}
+  if (col) go(+col.dataset.tick,+(e.target.closest('[data-id]')?.dataset.id??selected));
+};
+$('scene').onkeydown=e=>{
+  if (e.target.hasAttribute('data-part') && [' ','Enter'].includes(e.key)) {
+    e.preventDefault();
+    e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+    $('back').focus();
+  }
+};
+$('many').hidden=messages.length===1;
+$('modes').innerHTML=Object.entries(scenarios).map(([k,s])=>'<button data-mode="'+k+'">'+escapeText(s.label)+'</button>').join('');
+function setMode(next) {
+  stop();
+  mode=next; ({steps, messages}=scenarios[mode]);
+  for (const key of keys) parts[key].owner=scenarios[mode].owners[key] ?? owners[key];
+  for (const b of $('modes').children) b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
+  $('intro').textContent=scenarios[mode].intro;
+  tick=0; selected=0; inspect=null;
+  draw();
+}
+$('modes').onclick=e=>{const b=e.target.closest('[data-mode]'); if(b) setMode(b.dataset.mode)};
+$('heading').textContent=document.title=model.title;
+$('revision').textContent=model.revision;
+setMode(mode);
+</script>
+</body>
+</html>
