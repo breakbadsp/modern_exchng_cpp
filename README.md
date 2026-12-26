@@ -19,6 +19,14 @@ replicates the orders with Viewstamped Replication. See
 [`docs/replication.md`](docs/replication.md). CMake gets libvsr at configure
 time; pass `-DMEX_LIBVSR_SOURCE_DIR=<path>` to use a local checkout.
 
+## System guide
+
+Open [the system guide](docs/system-guide.html) in a browser from a local
+checkout. It follows a crossing order to the book, the trade reports and the
+market data feed, standalone or replicated, with links to the source. It works
+offline. It is a simulation with made-up data, and it describes commit
+`150209c`.
+
 ## Fault tolerance game
 
 Run `python3 tools/fault_game/server.py` after the build, then open
