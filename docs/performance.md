@@ -29,7 +29,7 @@ Not recorded yet. The earlier table in this file was measured before fills moved
 
 ## End to end: exchange and load generator
 
-`mex_loadgen` (`tools/loadgen.cpp`) drives `mex_exchange` (`src/main.cpp`) over loopback TCP. Both build at **`-O3 -DNDEBUG`** in the `ninja` preset; the exchange keeps its contract checks on. One session sends 1M operations over symbols 1, 2, and 3: about 40% NewOrder (limit, at most 20 ticks from mid, up to 3 ticks through it, so some cross), 40% Cancel, and 20% Replace by `client_order_id`. Each operation gets exactly one final report. Latency is NewOrder -> first report on `steady_clock`, from the time the frame goes into the client's send batch.
+`mex_loadgen` (`tools/loadgen.cpp`) drives `mex_exchange` (`src/main.cpp`) over loopback TCP. Both build at **`-O3 -DNDEBUG`** in the `ninja` preset; the exchange keeps its contract checks on. libvsr, which the exchange links for replication, builds at `-O3` with its assertions on. One session sends 1M operations over symbols 1, 2, and 3: about 40% NewOrder (limit, at most 20 ticks from mid, up to 3 ticks through it, so some cross), 40% Cancel, and 20% Replace by `client_order_id`. Each operation gets exactly one final report. Latency is NewOrder -> first report on `steady_clock`, from the time the frame goes into the client's send batch.
 
 Two load modes:
 
