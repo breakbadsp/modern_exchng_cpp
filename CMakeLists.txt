@@ -93,6 +93,13 @@ else()
         EXCLUDE_FROM_ALL)
     FetchContent_MakeAvailable(libvsr)
 endif()
+# mex_exchange is measured end to end, so libvsr also builds at -O3. libstdc++
+# turns its assertions on only at -O0. Keep them, because libvsr parses network
+# and disk input. VSR_ASSERT is on in every build type.
+foreach(target vsr vsr_io)
+    target_compile_options(${target} PRIVATE -O3)
+    target_compile_definitions(${target} PRIVATE _GLIBCXX_ASSERTIONS)
+endforeach()
 
 # Apply warnings to project targets after configuring the third-party library.
 add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror)
