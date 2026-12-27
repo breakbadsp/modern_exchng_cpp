@@ -175,7 +175,7 @@ def main():
 
             snapshot = state()
             work_dir = snapshot['work_dir']
-            head = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'],
+            head = subprocess.run(['git', f'--git-dir={ROOT}/.git', 'rev-parse', 'HEAD'],
                                   capture_output=True, text=True, check=True).stdout
             commit = re.search(r'([0-9a-f]{7,})(-dirty)?$', snapshot['server_version'])
             assert commit and head.startswith(commit[1]), (snapshot['server_version'], head)
