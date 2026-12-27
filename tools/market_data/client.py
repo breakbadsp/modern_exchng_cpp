@@ -7,10 +7,12 @@ import json
 from pathlib import Path
 import re
 import socket
+import subprocess
 from threading import BoundedSemaphore, Condition, Thread
 import time
 
 ASSETS = Path(__file__).resolve().parent
+ROOT = ASSETS.parent.parent
 MAX_LINE_BYTES = 8192
 # The symbol catalog is smaller than the exchange startup configuration.
 MAX_HELLO_BYTES = 1024 * 1024
@@ -23,6 +25,23 @@ UINT64_MAX = (1 << 64) - 1
 INT64_MIN = -(1 << 63)
 INT64_MAX = (1 << 63) - 1
 DECIMAL = re.compile(r"(?:0|-?[1-9][0-9]{0,19})", re.ASCII)
+
+
+def tool_version():
+    """Return the release tag, if one exists, and the commit of this checkout.
+
+    The explicit --git-dir stops git from reading a repository around a copy."""
+    try:
+        return subprocess.run(
+            ["git", f"--git-dir={ROOT}/.git", f"--work-tree={ROOT}",
+             "describe", "--tags", "--always", "--long", "--dirty"],
+            capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+# Read one time: a later checkout does not change the running server.
+VERSION = tool_version()
 
 
 class FeedError(ValueError):
@@ -235,6 +254,7 @@ class BookHandler(BaseHTTPRequestHandler):
         view = self.server.view
         revision, session, seen = -1, -1, {}
         try:
+            self.wfile.write(event("version", {"version": VERSION}))
             while True:
                 revision, next_session, state, books = view.wait(revision)
                 if session != next_session:

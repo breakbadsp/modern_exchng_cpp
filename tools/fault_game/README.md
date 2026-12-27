@@ -23,6 +23,7 @@ storage files and 14 available loopback ports (two for each replica).
 The page shows the number of running replicas, the quorum, and the next step.
 **Crash** kills a process, **Freeze** pauses it, and **Restore** resumes it or
 starts it from its storage file. The controls work with the keyboard.
+**Help** describes them. The header shows the commit of the game server, not of `mex_exchange`.
 
 1. Crash or freeze three replicas. Observe order reports while only four
    replicas run.

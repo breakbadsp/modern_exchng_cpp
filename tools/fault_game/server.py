@@ -49,6 +49,23 @@ STATIC_FILES = {'/': ('index.html', 'text/html; charset=utf-8'),
                 '/game.css': ('game.css', 'text/css; charset=utf-8'),
                 '/game.js': ('game.js', 'text/javascript; charset=utf-8')}
 
+
+def tool_version():
+    """Return the release tag, if one exists, and the commit of this checkout.
+
+    The explicit --git-dir stops git from reading a repository around a copy."""
+    try:
+        return subprocess.run(
+            ['git', f'--git-dir={ROOT}/.git', f'--work-tree={ROOT}',
+             'describe', '--tags', '--always', '--long', '--dirty'],
+            capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return 'unknown'
+
+
+# Read one time: a later checkout does not change the running server.
+VERSION = tool_version()
+
 # The checks in the order that the player does them.
 MISSIONS = [
     dict(id='minority', title=f'Survive {FAULT_LIMIT} failures',
@@ -452,7 +469,8 @@ class Game:
         with self.lock:
             now = time.monotonic()
             age = None if self.last_report is None else round(now - self.last_report, 1)
-            return dict(cluster=dict(replica_count=REPLICA_COUNT, quorum=QUORUM, fault_limit=FAULT_LIMIT,
+            return dict(server_version=VERSION,
+                        cluster=dict(replica_count=REPLICA_COUNT, quorum=QUORUM, fault_limit=FAULT_LIMIT,
                                      stall_seconds=STALL_SECONDS),
                         replicas=[dict(id=i, pid=p.pid, port=self.ports[i], state=self.state(i))
                                   for i, p in enumerate(self.processes)],

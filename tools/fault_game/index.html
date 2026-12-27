@@ -14,6 +14,8 @@
   <header class="top">
     <div class="brand">MEX<span>FAULT LAB</span></div>
     <div class="tag">Real processes · libvsr</div>
+    <span class="note">Game server <span class="version">unknown</span></span>
+    <button class="secondary" type="button" id="help-open" aria-haspopup="dialog">Help</button>
   </header>
 
   <section class="intro">
@@ -51,12 +53,6 @@
 
       <p class="client" id="client">Order client: connecting</p>
       <ul class="replicas" id="replicas" aria-label="Replicas"></ul>
-
-      <dl class="help">
-        <div><dt>Crash</dt><dd>Kills the process (<code>SIGKILL</code>). Its storage file stays.</dd></div>
-        <div><dt>Freeze</dt><dd>Pauses the process (<code>SIGSTOP</code>). It stays alive but does not answer.</dd></div>
-        <div><dt>Restore</dt><dd>Resumes a frozen process, or starts a crashed one from its storage file.</dd></div>
-      </dl>
 
       <div class="metrics">
         <div class="metric"><span>Order acks</span><strong id="acks">0</strong></div>
@@ -128,6 +124,33 @@
     Storage and logs: <span id="work">–</span>. Stop the server with Ctrl+C to stop all replicas.
   </footer>
 </div>
+
+<dialog id="help" aria-labelledby="help-heading">
+  <form method="dialog" class="bar">
+    <h2 id="help-heading">Help</h2>
+    <button class="secondary">Close</button>
+  </form>
+  <div class="help">
+    <p>
+      Stop replicas of a real MEX cluster while orders flow, restore them, and check that no
+      replica disagrees. The next step is at the top of the page.
+    </p>
+    <dl>
+      <dt>Crash</dt><dd>Kills the process (<code>SIGKILL</code>). Its storage file stays.</dd>
+      <dt>Freeze</dt><dd>Pauses the process (<code>SIGSTOP</code>). It stays alive but does not answer.</dd>
+      <dt>Restore</dt><dd>Resumes a frozen process, or starts a crashed one from its storage file.</dd>
+      <dt>Verify recovered state</dt><dd>Restores all replicas and compares their state digests.</dd>
+      <dt>Keyboard</dt><dd>Tab moves between controls. Enter or Space selects one. Esc closes this help.</dd>
+      <dt>Version</dt>
+      <dd>
+        Game server <span class="version">unknown</span>: the git commit of the checkout when the
+        server started. <code>dirty</code> means that it had uncommitted changes. Restart the
+        server after an update. This is not the version of the replicas:
+        <code>mex_exchange</code> does not report one.
+      </dd>
+    </dl>
+  </div>
+</dialog>
 <script src="game.js"></script>
 </body>
 </html>

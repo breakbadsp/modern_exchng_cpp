@@ -25,6 +25,9 @@ The client binds to loopback by default. Use `--feed-host` to connect to another
 host. Both endpoints use cleartext. Use a trusted network or a TLS proxy for
 remote access.
 
+The page header shows the commit of `client.py`, not of the exchange. **Help**
+describes the page.
+
 ## Design
 
 Coinbase Exchange publishes a Level 2 snapshot, then absolute size changes.
