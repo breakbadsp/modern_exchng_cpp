@@ -211,6 +211,7 @@ function renderChart(samples) {
 }
 
 function render(s) {
+  document.querySelectorAll('.version').forEach(node => { node.textContent = s.server_version; });
   renderIntro(s.cluster);
   renderQuorum(s);
   renderStatus(s);
@@ -285,5 +286,7 @@ document.addEventListener('click', event => {
   const replica = button.dataset.replica;
   sendAction(button.dataset.action, replica === undefined ? undefined : Number(replica));
 });
+
+$('help-open').addEventListener('click', () => $('help').showModal());
 
 pollForever();

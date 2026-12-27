@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -302,6 +303,10 @@ class MarketDataTest(unittest.TestCase):
             with urllib.request.urlopen(origin, timeout=4) as page:
                 self.assertIn(b"Order book", page.read())
             browser = stack.enter_context(urllib.request.urlopen(origin + "/events", timeout=4))
+            version = sse(browser, "version")["version"]
+            head = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True)
+            commit = re.search(r"([0-9a-f]{7,})(-dirty)?$", version)
+            self.assertTrue(commit and head.startswith(commit[1]), (version, head))
             sse(browser, "book", lambda event: event["symbol"] == 1)
             sock = stack.enter_context(socket.create_connection(("127.0.0.1", trade_port), 4))
             Trader(sock).new(1, 100, 4)
@@ -314,6 +319,20 @@ class MarketDataTest(unittest.TestCase):
             start_exchange(stack, config, market_port=market_port)
             recovered = sse(browser, "book", lambda event: event["symbol"] == 1)
             self.assertEqual((recovered["seq"], recovered["bids"]), ("0", []))
+
+    def test_version_is_unknown_outside_the_repository(self):
+        """A copy in another repository must not show the commit of that repository."""
+        with contextlib.ExitStack() as stack, tempfile.TemporaryDirectory() as directory:
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            subprocess.run(["git", "-C", directory, "-c", "user.name=t", "-c", "user.email=t",
+                            "commit", "-q", "--allow-empty", "-m", "other"], check=True)
+            copy = Path(directory) / "mex/tools/market_data"
+            shutil.copytree(ROOT / "tools/market_data", copy)
+            _, (http_port,) = start(stack, [sys.executable, str(copy / "client.py"), "--port", "0"],
+                                    r"Order book at http://127\.0\.0\.1:(\d+)")
+            browser = stack.enter_context(urllib.request.urlopen(
+                f"http://127.0.0.1:{http_port}/events", timeout=4))
+            self.assertEqual(sse(browser, "version"), {"version": "unknown"})
 
 
 if __name__ == "__main__":

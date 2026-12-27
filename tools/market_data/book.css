@@ -19,6 +19,7 @@ header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 1rem;
   padding-bottom: 1.5rem;
   border-bottom: 1px solid var(--edge);
@@ -26,6 +27,18 @@ header {
 
 .brand { color: var(--green); letter-spacing: .14em; font-weight: 700; font-size: .78rem; }
 h1 { font-size: clamp(1.9rem, 4vw, 3rem); margin: .25rem 0 0; letter-spacing: -.04em; }
+header > :first-child { margin-right: auto; }
+.note { color: var(--muted); font-size: .8rem; }
+.version { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+
+button { font: inherit; font-size: .8rem; color: inherit; padding: .45rem .7rem; border: 1px solid var(--edge); border-radius: .4rem; background: var(--surface); cursor: pointer; }
+
+dialog { width: min(36rem, 100% - 2rem); padding: 1.25rem; font-size: .85rem; line-height: 1.5; color: inherit; background: var(--surface); border: 1px solid var(--edge); border-radius: .6rem; }
+dialog::backdrop { background: #000a; }
+dialog form { display: flex; justify-content: space-between; align-items: center; }
+dialog h2 { padding: 0; }
+dt { font-weight: 600; }
+dd { margin: 0 0 .5rem; color: var(--muted); }
 
 #status {
   white-space: nowrap;
@@ -50,7 +63,7 @@ h1 { font-size: clamp(1.9rem, 4vw, 3rem); margin: .25rem 0 0; letter-spacing: -.
 .summary strong, select { font: 600 1rem ui-monospace, monospace; color: #ebf0ed; }
 .summary strong { overflow-wrap: anywhere; }
 select { min-width: 5rem; padding: .2rem .4rem; border: 1px solid var(--edge); border-radius: .25rem; background: var(--surface); }
-select:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+select:focus-visible, button:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
 
 .depth { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .side { border: 1px solid var(--edge); background: var(--surface); border-radius: .6rem; overflow: auto; }

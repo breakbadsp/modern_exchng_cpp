@@ -14,7 +14,9 @@
         <div class="brand">MEX</div>
         <h1>Order book</h1>
       </div>
+      <span class="note">Page server <span class="version">unknown</span></span>
       <output id="status" role="status">Connecting</output>
+      <button type="button" id="help-open" aria-haspopup="dialog">Help</button>
     </header>
     <section class="summary" aria-label="Book summary">
       <label>Symbol <select id="symbol" disabled></select></label>
@@ -38,5 +40,29 @@
       </section>
     </div>
   </main>
+  <dialog id="help" aria-labelledby="help-heading">
+    <form method="dialog">
+      <h2 id="help-heading">Help</h2>
+      <button>Close</button>
+    </form>
+    <p>
+      This page shows the best bid and ask price levels of a running MEX exchange. It is
+      read-only and updates while the feed is live.
+    </p>
+    <dl>
+      <dt>Symbol</dt><dd>Selects the book to show.</dd>
+      <dt>Spread</dt><dd>The best ask price minus the best bid price.</dd>
+      <dt>Sequence</dt><dd>The number of the last change to this book.</dd>
+      <dt>Reconnecting</dt><dd>The feed stopped. The book returns after a new snapshot.</dd>
+      <dt>Keyboard</dt><dd>Tab moves between controls. The arrow keys change the symbol. Esc closes this help.</dd>
+      <dt>Version</dt>
+      <dd>
+        Page server <span class="version">unknown</span>: the git commit of the checkout when
+        <code>client.py</code> started. <code>dirty</code> means that it had uncommitted changes.
+        Restart it after an update. This is not the version of the exchange: the feed does not
+        report one.
+      </dd>
+    </dl>
+  </dialog>
 </body>
 </html>

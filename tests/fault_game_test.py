@@ -175,6 +175,10 @@ def main():
 
             snapshot = state()
             work_dir = snapshot['work_dir']
+            head = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'],
+                                  capture_output=True, text=True, check=True).stdout
+            commit = re.search(r'([0-9a-f]{7,})(-dirty)?$', snapshot['server_version'])
+            assert commit and head.startswith(commit[1]), (snapshot['server_version'], head)
             # The game directory is in the requested storage directory.
             assert Path(work_dir).parent == Path(storage), (work_dir, storage)
             # The cluster must be seven separate, live exchange processes.
@@ -240,6 +244,7 @@ def main():
                 assert f'{QUORUM} quorum needed' in page, page
                 assert f'{FAULT_LIMIT} more replicas can fail' in page, page
                 assert 'Next step Survive 3 failures' in page, page
+                assert page.count(f"Game server {snapshot['server_version']}") == 2, page
                 assert f'0 / 4 checks completed' in page, page
                 for i in range(REPLICAS):
                     assert f'Replica {i} Running' in page, page

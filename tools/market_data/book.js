@@ -69,8 +69,16 @@ symbol.addEventListener("change", () => {
   schedulePaint();
 });
 
+document.querySelector("#help-open").addEventListener("click", () => {
+  document.querySelector("#help").showModal();
+});
+
 const events = new EventSource("/events");
 events.addEventListener("status", event => reset(JSON.parse(event.data).state));
+events.addEventListener("version", event => {
+  const {version} = JSON.parse(event.data);
+  document.querySelectorAll(".version").forEach(node => { node.textContent = version; });
+});
 events.addEventListener("book", event => {
   const book = JSON.parse(event.data);
   books.set(book.symbol, book);
