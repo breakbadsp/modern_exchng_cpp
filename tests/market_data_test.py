@@ -304,7 +304,7 @@ class MarketDataTest(unittest.TestCase):
                 self.assertIn(b"Order book", page.read())
             browser = stack.enter_context(urllib.request.urlopen(origin + "/events", timeout=4))
             version = sse(browser, "version")["version"]
-            head = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True)
+            head = subprocess.check_output(["git", f"--git-dir={ROOT}/.git", "rev-parse", "HEAD"], text=True)
             commit = re.search(r"([0-9a-f]{7,})(-dirty)?$", version)
             self.assertTrue(commit and head.startswith(commit[1]), (version, head))
             sse(browser, "book", lambda event: event["symbol"] == 1)
